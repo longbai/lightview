@@ -3,6 +3,12 @@ import XCTest
 @testable import LightViewCore
 
 final class ViewportGeometryTests: XCTestCase {
+    func testDetailZoomIncreasesSmallImagesAndReachesReadableRetinaScale() {
+        XCTAssertEqual(ViewportGeometry.detailZoomScale(currentScale: 1, backingScale: 2), 2)
+        XCTAssertEqual(ViewportGeometry.detailZoomScale(currentScale: 0.125, backingScale: 2), 1)
+        XCTAssertEqual(ViewportGeometry.detailZoomScale(currentScale: 0.125, backingScale: 1), 2)
+    }
+
     func testFitFillRotationAndActualSize() throws {
         let imageSize = CGSize(width: 4_000, height: 2_000)
         let viewportSize = CGSize(width: 1_000, height: 1_000)

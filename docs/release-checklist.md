@@ -1,6 +1,13 @@
 # Release checklist
 
-## Automated local checks
+## 1.0.5 validation on the current Mac
+
+- [x] Debug build and 146 core tests pass.
+- [x] Targeted UI tests cover Finder-style cross-folder opening, refresh without losing zoom, filename jumps, continuing after a damaged file, slideshow skip reporting, and live image information.
+- [ ] Rebuild and verify Universal 2 distribution artifacts. This host ran out of free disk space during the Intel slice build.
+- [ ] Verify permission cancellation and retry in a store-signed build.
+
+## Earlier release checks
 
 - [x] 143 unit, integration, malformed-input, allocation-limit, distribution-resource, and performance tests pass on the current M1 host, including a real HEIC/EXIF fixture.
 - [x] Release-Direct and Release-AppStore build as universal x86_64 + arm64 applications.

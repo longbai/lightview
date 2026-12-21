@@ -29,8 +29,32 @@ public struct CatalogEntry: Sendable, Equatable {
 }
 
 public struct FolderCatalog: Sendable {
-    public let directoryURL: URL
+    public let directoryURL: URL?
     public let entries: [CatalogEntry]
+    private let indices: [URL: Int]
+
+    private init(directoryURL: URL?, entries: [CatalogEntry]) {
+        self.directoryURL = directoryURL
+        self.entries = entries
+        indices = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($0.element.url, $0.offset) })
+    }
+
+    public init(selection: [URL]) {
+        var seen = Set<URL>()
+        let entries = selection.map(\.standardizedFileURL).filter { seen.insert($0).inserted }.map(Self.entry)
+        self.init(directoryURL: nil, entries: entries)
+    }
+
+    public func retaining(_ url: URL, at index: Int) -> Self {
+        guard self.index(of: url) == nil else { return self }
+        var entries = entries
+        entries.insert(Self.entry(url.standardizedFileURL), at: min(max(index, 0), entries.count))
+        return Self(directoryURL: directoryURL, entries: entries)
+    }
+
+    private static func entry(_ url: URL) -> CatalogEntry {
+        CatalogEntry(url: url, name: url.lastPathComponent, modificationDate: nil, byteCount: nil)
+    }
 
     public init(
         directoryURL: URL,
@@ -38,7 +62,6 @@ public struct FolderCatalog: Sendable {
         includeHidden: Bool = false,
         fileManager: FileManager = .default
     ) throws {
-        self.directoryURL = directoryURL.standardizedFileURL
         let keys: Set<URLResourceKey> = [
             .isRegularFileKey,
             .isHiddenKey,
@@ -55,10 +78,9 @@ public struct FolderCatalog: Sendable {
             includingPropertiesForKeys: Array(keys),
             options: options
         )
-        let candidates = try urls.compactMap { url -> CatalogEntry? in
+        let candidates = urls.compactMap { url -> CatalogEntry? in
             guard Self.supportedExtensions.contains(url.pathExtension.lowercased()) else { return nil }
-            let values = try url.resourceValues(forKeys: keys)
-            guard values.isRegularFile == true else { return nil }
+            guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { return nil }
             if !includeHidden, values.isHidden == true { return nil }
             return CatalogEntry(
                 url: url.standardizedFileURL,
@@ -67,12 +89,12 @@ public struct FolderCatalog: Sendable {
                 byteCount: values.fileSize.map(Int64.init)
             )
         }
-        entries = candidates.sorted { Self.isOrdered($0, before: $1, by: sort) }
+        self.init(directoryURL: directoryURL.standardizedFileURL,
+                  entries: candidates.sorted { Self.isOrdered($0, before: $1, by: sort) })
     }
 
     public func index(of url: URL) -> Int? {
-        let normalizedURL = url.standardizedFileURL
-        return entries.firstIndex(where: { $0.url == normalizedURL })
+        indices[url.standardizedFileURL]
     }
 
     public func neighbor(

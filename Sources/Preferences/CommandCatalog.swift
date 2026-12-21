@@ -31,6 +31,10 @@ public enum CommandIdentifier: String, CaseIterable, Hashable, Sendable {
     case toggleSlideshowPause
     case information
     case openWith
+    case browseFolder
+    case refreshFolder
+    case toggleThumbnails
+    case jumpToFilename
     case reload
     case revealInFinder
 }
@@ -72,7 +76,7 @@ public struct CommandDefinition: Hashable, Sendable {
 
 public enum CommandCatalog {
     public static let all: [CommandDefinition] = [
-        .init(identifier: .open, title: "Open Image or Folder…", keyEquivalent: "o", modifiers: .command, shortcutDescription: "⌘O"),
+        .init(identifier: .open, title: "welcome.open", keyEquivalent: "o", modifiers: .command, shortcutDescription: "⌘O"),
         .init(identifier: .newWindow, title: "New Window", keyEquivalent: "n", modifiers: .command, shortcutDescription: "⌘N"),
         .init(identifier: .closeWindow, title: "Close Window", keyEquivalent: "w", modifiers: .command, shortcutDescription: "⌘W"),
         .init(identifier: .previous, title: "Previous Image", keyEquivalent: "\u{F702}", shortcutDescription: "←"),
@@ -102,6 +106,10 @@ public enum CommandCatalog {
         .init(identifier: .toggleSlideshowPause, title: "Pause or Resume Slideshow", keyEquivalent: "", shortcutDescription: ""),
         .init(identifier: .information, title: "File Information", keyEquivalent: "i", modifiers: .command, shortcutDescription: "⌘I"),
         .init(identifier: .openWith, title: "Open With…", keyEquivalent: "", shortcutDescription: ""),
+        .init(identifier: .browseFolder, title: "browser.browseFolder", keyEquivalent: "", shortcutDescription: ""),
+        .init(identifier: .refreshFolder, title: "browser.refresh", keyEquivalent: "r", modifiers: [.command, .shift], shortcutDescription: "⇧⌘R"),
+        .init(identifier: .toggleThumbnails, title: "browser.showThumbnails", keyEquivalent: "t", modifiers: .command, shortcutDescription: "⌘T"),
+        .init(identifier: .jumpToFilename, title: "browser.jump", keyEquivalent: "f", modifiers: .command, shortcutDescription: "⌘F"),
         .init(identifier: .reload, title: "Reload", keyEquivalent: "r", modifiers: .command, shortcutDescription: "⌘R"),
         .init(identifier: .revealInFinder, title: "Reveal in Finder", keyEquivalent: "", shortcutDescription: ""),
     ]

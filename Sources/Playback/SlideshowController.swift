@@ -67,6 +67,7 @@ public final class SlideshowController: @unchecked Sendable {
     private static let validInterval = 1.0...3_600.0
     private let scheduler: any SlideshowScheduling
     private let navigation: Navigation
+    private let onReachedEnd: @Sendable () -> Void
     private let lock = NSLock()
     private let transitionGate = NSRecursiveLock()
     private var timer: (any SlideshowScheduledTask)?
@@ -78,10 +79,12 @@ public final class SlideshowController: @unchecked Sendable {
 
     public init(
         scheduler: any SlideshowScheduling = DispatchSlideshowScheduler(),
+        onReachedEnd: @escaping @Sendable () -> Void = {},
         navigation: @escaping Navigation
     ) {
         self.scheduler = scheduler
         self.navigation = navigation
+        self.onReachedEnd = onReachedEnd
     }
 
     public var state: SlideshowState { lock.withLock { storedState } }
@@ -199,19 +202,20 @@ public final class SlideshowController: @unchecked Sendable {
         }
 
         let didNavigate = navigation(transition.0)
-        let shouldReschedule = lock.withLock { () -> Bool in
-            guard generation == expectedGeneration, storedState == .running else { return false }
+        let (shouldReschedule, reachedEnd) = lock.withLock { () -> (Bool, Bool) in
+            guard generation == expectedGeneration, storedState == .running else { return (false, false) }
             if !didNavigate {
                 generation &+= 1
                 storedState = .stopped
                 schedulingGeneration = nil
-                return false
+                return (false, true)
             }
-            return true
+            return (true, false)
         }
         transitionGate.unlock()
 
         transition.1?.cancel()
+        if reachedEnd { onReachedEnd() }
         if shouldReschedule { requestSchedule(generation: expectedGeneration) }
     }
 }

@@ -23,6 +23,7 @@ final class WelcomeViewController: NSViewController {
         openButton.bezelStyle = .rounded
         openButton.keyEquivalent = "\r"
         openButton.setAccessibilityIdentifier("welcome.openButton")
+        openButton.setAccessibilityLabel(openButton.title)
 
         let hint = NSTextField(labelWithString: L10n.text("welcome.drop"))
         hint.textColor = .tertiaryLabelColor
@@ -34,7 +35,7 @@ final class WelcomeViewController: NSViewController {
         ]
         let rows = principal.map { identifier -> [NSView] in
             let command = CommandCatalog.definition(for: identifier)
-            let action = NSTextField(labelWithString: command.title)
+            let action = NSTextField(labelWithString: L10n.text(command.title))
             action.textColor = .secondaryLabelColor
             let key = NSTextField(labelWithString: command.shortcutDescription)
             key.font = .monospacedSystemFont(ofSize: 12, weight: .medium)

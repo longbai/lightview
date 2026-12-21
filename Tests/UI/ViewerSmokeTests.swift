@@ -39,6 +39,7 @@ final class ViewerSmokeTests: XCTestCase {
         app.launchArguments = [
             "-ApplePersistenceIgnoreState", "YES",
             "-LightViewUITestOpenPath", fixtureURL.path,
+            "-interface.showsViewerToolbar", "YES",
         ]
         app.launch()
 
@@ -66,6 +67,7 @@ final class ViewerSmokeTests: XCTestCase {
         app.launchArguments = [
             "-ApplePersistenceIgnoreState", "YES",
             "-LightViewUITestOpenPath", folderURL.path,
+            "-interface.showsViewerToolbar", "YES",
         ]
         app.launch()
 
@@ -89,13 +91,18 @@ final class ViewerSmokeTests: XCTestCase {
         app.launchArguments = [
             "-ApplePersistenceIgnoreState", "YES",
             "-LightViewUITestOpenPath", fixtureURL.path,
-            "-interface.showsViewerToolbar", "YES",
         ]
         app.launch()
 
         let toolbar = app.groups["viewer.toolbar"]
-        XCTAssertTrue(toolbar.waitForExistence(timeout: 3))
-        app.menuBars.menuBarItems["View"].click()
+        XCTAssertTrue(app.groups["viewer.canvas"].waitForExistence(timeout: 5))
+        let viewMenu = app.menuBars.menuBarItems["View"]
+        viewMenu.click()
+        if app.menuItems["Show Bottom Toolbar"].exists {
+            app.menuItems["Show Bottom Toolbar"].click()
+            XCTAssertTrue(toolbar.waitForExistence(timeout: 3))
+            viewMenu.click()
+        }
         app.menuItems["Hide Bottom Toolbar"].click()
         XCTAssertTrue(toolbar.waitForNonExistence(timeout: 3))
 
@@ -144,7 +151,7 @@ final class ViewerSmokeTests: XCTestCase {
 
         app.typeKey("e", modifierFlags: [])
         XCTAssertTrue(overlay.waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["Fixture Camera"].exists)
+        XCTAssertTrue(app.staticTexts["LightView Fixture Camera"].exists)
 
         app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])
         XCTAssertTrue(overlay.waitForNonExistence(timeout: 3))

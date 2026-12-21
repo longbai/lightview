@@ -6,6 +6,7 @@ import LightViewCore
 final class ImageCanvasView: NSView {
     var onHigherResolutionRequest: ((CGSize) -> Void)?
     var onPresentationChange: (() -> Void)?
+    var makeContextMenu: (() -> NSMenu?)?
     var asset: RasterAsset? {
         didSet {
             hasRequestedHigherResolution = false
@@ -23,6 +24,14 @@ final class ImageCanvasView: NSView {
             onPresentationChange?()
         }
     }
+    var allowsFitUpscaling = false {
+        didSet {
+            guard oldValue != allowsFitUpscaling else { return }
+            needsDisplay = true
+            onPresentationChange?()
+            requestHigherResolutionIfNeeded()
+        }
+    }
     var viewerBackgroundColor: NSColor = .black {
         didSet { needsDisplay = true }
     }
@@ -34,6 +43,7 @@ final class ImageCanvasView: NSView {
     var onMotionPlaybackChange: ((Bool) -> Void)?
     private let liveSwitch = NSSwitch()
     private let liveBadge = NSStackView()
+    private var isDetailZoomed = false
     private var dragOrigin: CGPoint?
     private var translationAtDragStart = CGPoint.zero
     private var animationImage: CGImage?
@@ -178,21 +188,48 @@ final class ImageCanvasView: NSView {
         context.restoreGState()
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        makeContextMenu?()
+    }
+
     override func magnify(with event: NSEvent) {
         guard let displayedPixelSize else { return }
+        isDetailZoomed = false
         let currentScale = presentationScale(for: displayedPixelSize) ?? viewportState.magnification
-        let anchor = convert(event.locationInWindow, from: nil)
+        zoom(from: currentScale, to: currentScale * (1 + event.magnification),
+             anchor: convert(event.locationInWindow, from: nil))
+    }
+
+    private func zoom(from currentScale: CGFloat, to targetScale: CGFloat, anchor: CGPoint) {
         let result = ViewportGeometry.anchoredZoom(
             from: currentScale,
-            to: currentScale * (1 + event.magnification),
+            to: targetScale,
             translation: viewportState.translation,
             anchor: anchor,
             viewportSize: bounds.size
         )
-        viewportState.mode = .manual
-        viewportState.magnification = result.scale
-        viewportState.translation = result.translation
+        var state = viewportState
+        state.mode = .manual
+        state.magnification = result.scale
+        state.translation = result.translation
+        viewportState = state
         requestHigherResolutionIfNeeded()
+    }
+
+    private func toggleDetailZoom(at anchor: CGPoint) {
+        guard let size = displayedPixelSize, let currentScale = presentationScale(for: size) else { return }
+        if isDetailZoomed {
+            setMode(.fit)
+            return
+        }
+        let targetScale = ViewportGeometry.detailZoomScale(currentScale: currentScale,
+                                                           backingScale: window?.backingScaleFactor ?? 1)
+        guard targetScale > currentScale else {
+            setMode(.fit)
+            return
+        }
+        isDetailZoomed = true
+        zoom(from: currentScale, to: targetScale, anchor: anchor)
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -210,7 +247,13 @@ final class ImageCanvasView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        dragOrigin = convert(event.locationInWindow, from: nil)
+        let point = convert(event.locationInWindow, from: nil)
+        if event.clickCount == 2 {
+            dragOrigin = nil
+            toggleDetailZoom(at: point)
+            return
+        }
+        dragOrigin = point
         translationAtDragStart = viewportState.translation
         motion.beginPress()
     }
@@ -241,6 +284,7 @@ final class ImageCanvasView: NSView {
     }
 
     func setMode(_ mode: ViewportMode) {
+        isDetailZoomed = false
         viewportState.mode = mode
         viewportState.translation = .zero
         requestHigherResolutionIfNeeded()
@@ -248,6 +292,7 @@ final class ImageCanvasView: NSView {
 
     func zoom(by factor: CGFloat) {
         guard let displayedPixelSize else { return }
+        isDetailZoomed = false
         let current = presentationScale(for: displayedPixelSize) ?? viewportState.magnification
         viewportState.mode = .manual
         viewportState.magnification = ViewportGeometry.clampedMagnification(current * factor)
@@ -269,6 +314,7 @@ final class ImageCanvasView: NSView {
 
     func clearImage() {
         motion.select(nil)
+        if isDetailZoomed { setMode(.fit) }
         asset = nil
         animationImage = nil
         animationPixelSize = nil
@@ -278,6 +324,7 @@ final class ImageCanvasView: NSView {
 
     func setEXIFOverlay(rows: [EXIFInformationRow]?) {
         exifOverlay.update(rows: rows ?? [])
+        setAccessibilityChildren(exifOverlay.isHidden ? [] : [exifOverlay])
     }
 
     func scaleForPresentation(of imageSize: CGSize) -> CGFloat? {
@@ -288,11 +335,15 @@ final class ImageCanvasView: NSView {
     private var displayedPixelSize: CGSize? { animationPixelSize ?? asset?.originalPixelSize }
 
     private func presentationScale(for imageSize: CGSize) -> CGFloat? {
-        switch viewportState.mode {
+        let rotation = viewportState.rotationDegrees
+        let orientedSize = rotation == 90 || rotation == 270
+            ? CGSize(width: imageSize.height, height: imageSize.width) : imageSize
+        return switch viewportState.mode {
         case .fit:
-            ViewportGeometry.fitScale(imageSize: imageSize, viewportSize: bounds.size)
+            ViewportGeometry.fitScale(imageSize: orientedSize, viewportSize: bounds.size, allowsUpscaling: allowsFitUpscaling)
+                .map { min($0, ViewportGeometry.magnificationRange.upperBound / 2) }
         case .fill:
-            ViewportGeometry.fillScale(imageSize: imageSize, viewportSize: bounds.size)
+            ViewportGeometry.fillScale(imageSize: orientedSize, viewportSize: bounds.size)
         case .actualSize:
             ViewportGeometry.actualSizeScale(backingScale: window?.backingScaleFactor ?? 1)
         case .manual:
@@ -335,6 +386,8 @@ private final class EXIFOverlayView: NSVisualEffectView {
         layer?.cornerRadius = 10
         layer?.masksToBounds = true
         isHidden = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
         setAccessibilityIdentifier("viewer.exifOverlay")
     }
 
@@ -383,6 +436,8 @@ private final class EXIFOverlayView: NSVisualEffectView {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
             stack.widthAnchor.constraint(lessThanOrEqualToConstant: 440),
         ])
+        let accessibilityRows: [NSView] = gridRows.flatMap { $0 }
+        setAccessibilityChildren([heading] + accessibilityRows)
         isHidden = false
         setAccessibilityLabel("EXIF metadata")
     }

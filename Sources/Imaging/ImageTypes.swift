@@ -365,10 +365,21 @@ public struct DecodeSafetyLimits: Sendable, Equatable {
 public extension ImageLoadError {
     var userFacingDescription: String {
         switch self {
+        case .missing: "The file could not be found."
+        case .accessDenied: "LightView does not have permission to read this file."
+        case .corrupt: "The image is damaged or its format could not be read."
+        case .unsupported(let format): "This image format is not supported (\(format.rawValue))."
+        case .decodeFailed(let reason): reason
+        case .cancelled: "Image loading was cancelled."
+        case .unsafeExternalResource: "This SVG references an external resource."
+        case .sourceTooLarge: "The image file exceeds the size limit."
+        case .invalidDimensions: "The image dimensions are invalid or exceed the size limit."
+        case .decodedImageTooLarge, .allocationFailed: "The image requires too much memory to display."
+        case .frameCountExceeded, .animationDurationExceeded: "The animation exceeds the playback limits."
         case .unsupportedSystem(.avif, let minimumMajorVersion):
             "AVIF requires macOS \(minimumMajorVersion) or later"
-        default:
-            String(describing: self)
+        case .unsupportedSystem(_, let minimumMajorVersion):
+            "This format requires macOS \(minimumMajorVersion) or later."
         }
     }
 }

@@ -41,9 +41,10 @@ public struct AnchoredZoomResult: Sendable, Equatable {
 public enum ViewportGeometry {
     public static let magnificationRange: ClosedRange<CGFloat> = 0.01...128
 
-    public static func fitScale(imageSize: CGSize, viewportSize: CGSize) -> CGFloat? {
+    public static func fitScale(imageSize: CGSize, viewportSize: CGSize, allowsUpscaling: Bool = true) -> CGFloat? {
         guard isValid(imageSize), isValid(viewportSize) else { return nil }
-        return min(viewportSize.width / imageSize.width, viewportSize.height / imageSize.height)
+        let scale = min(viewportSize.width / imageSize.width, viewportSize.height / imageSize.height)
+        return allowsUpscaling ? scale : min(1, scale)
     }
 
     public static func fillScale(imageSize: CGSize, viewportSize: CGSize) -> CGFloat? {
@@ -54,6 +55,12 @@ public enum ViewportGeometry {
     public static func actualSizeScale(backingScale: CGFloat) -> CGFloat {
         guard backingScale.isFinite, backingScale > 0 else { return 1 }
         return clampedMagnification(1 / backingScale)
+    }
+
+    public static func detailZoomScale(currentScale: CGFloat, backingScale: CGFloat) -> CGFloat {
+        let current = clampedMagnification(currentScale)
+        // Give Retina displays at least two display pixels per image pixel, and grow small images too.
+        return clampedMagnification(max(current * 2, actualSizeScale(backingScale: backingScale) * 2))
     }
 
     public static func displayedSize(
@@ -107,7 +114,7 @@ public enum ViewportGeometry {
         anchor: CGPoint,
         viewportSize: CGSize
     ) -> AnchoredZoomResult {
-        let oldScale = clampedMagnification(currentScale)
+        let oldScale = currentScale.isFinite && currentScale > 0 ? currentScale : 1
         let newScale = clampedMagnification(requestedScale)
         guard isValid(viewportSize), isFinite(anchor), isFinite(translation) else {
             return AnchoredZoomResult(scale: newScale, translation: .zero)

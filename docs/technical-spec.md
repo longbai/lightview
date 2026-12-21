@@ -106,7 +106,9 @@ Responsibilities:
 - Apply locale-aware natural filename ordering.
 - Support date and byte-size sorting.
 - Preserve a stable tie-breaker using normalized path.
-- Observe explicit reload and current-file disappearance; continuous filesystem observation may be added only if it does not create compatibility or energy regressions.
+- Scan folders off the main thread, discard results from superseded scans, and preserve the current URL and viewport on explicit refresh. If the current file disappears, retain its slot in the refreshed catalog.
+- Preserve the delivered order of a temporary selection across directories.
+- Decode thumbnails only for the visible part of the strip and cancel pending preview work for cells that leave it.
 
 ### 3.4 File access
 
@@ -321,7 +323,7 @@ Errors are mapped into user-facing categories while preserving diagnostic causes
 - Image dimensions or allocation exceed safety limits.
 - Decode cancelled.
 
-Expected file and decode failures shall not terminate the application or leave a stale image labeled as the new file.
+Show file and decode errors on the canvas with the filename, while keeping the queue, position and navigation available. During a slideshow, advance past failures and show the list of skipped files at the end.
 
 ## 7. Test specification
 

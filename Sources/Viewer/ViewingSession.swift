@@ -11,6 +11,7 @@ public enum ViewingState: Sendable {
 public final class ViewingSession: @unchecked Sendable {
     public var onStateChange: ((ViewingState) -> Void)?
     public var catalog: FolderCatalog?
+    public var accessErrors: [URL: ImageLoadError] = [:]
     public var navigationWraps = false
     public var neighborPreloadCount = 0
     public var targetPixelSize = CGSize(width: 1_280, height: 800)
@@ -74,6 +75,12 @@ public final class ViewingSession: @unchecked Sendable {
         if !preservingCurrentAsset {
             publish(.loading(url: normalizedURL, generation: generation))
         }
+        if let error = accessErrors[normalizedURL] {
+            DispatchQueue.main.async { [weak self] in
+                self?.receive(.failure(error), for: request, fallbackAsset: fallbackAsset)
+            }
+            return
+        }
         activeCancellation = loader.load(request) { [weak self] result in
             DispatchQueue.main.async { [weak self] in
                 self?.receive(result, for: request, fallbackAsset: fallbackAsset)
@@ -82,20 +89,32 @@ public final class ViewingSession: @unchecked Sendable {
     }
 
     @discardableResult
-    public func navigate(_ direction: CatalogDirection) -> Bool {
-        guard let catalog, let currentURL,
-              let entry = catalog.neighbor(
-                  from: currentURL,
-                  direction: direction,
-                  wraps: navigationWraps
-              ) else { return false }
-        open(entry.url)
-        return true
+    public func navigate(_ direction: CatalogDirection, skipping skipped: Set<URL> = []) -> Bool {
+        guard let catalog, let currentURL else { return false }
+        var cursor = currentURL
+        while let entry = catalog.neighbor(from: cursor, direction: direction, wraps: navigationWraps),
+              entry.url != currentURL {
+            if !skipped.contains(entry.url) {
+                open(entry.url)
+                return true
+            }
+            cursor = entry.url
+        }
+        return false
     }
 
     public func reload(targetPixelSize: CGSize? = nil) {
         guard let currentURL else { return }
         open(currentURL, targetPixelSize: targetPixelSize)
+    }
+
+    public func failCurrentImage(_ error: ImageLoadError) {
+        guard let currentURL else { return }
+        activeCancellation?.cancel()
+        activeCancellation = nil
+        generation &+= 1
+        currentAsset = nil
+        publish(.failed(url: currentURL, error: error, generation: generation))
     }
 
     public func clear() {
@@ -149,6 +168,7 @@ public final class ViewingSession: @unchecked Sendable {
                     break
                 }
                 cursor = entry.url
+                guard accessErrors[entry.url] == nil else { continue }
                 requests.append(DecodeRequest(
                     url: entry.url,
                     targetPixelSize: targetPixelSize,

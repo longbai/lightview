@@ -15,6 +15,7 @@ final class AppCoordinator: NSObject {
     }()
     private var windowControllers: [ViewerWindowController] = []
     private var preferencesWindowController: PreferencesWindowController?
+    private weak var informationViewer: ViewerWindowController?
     private var informationWindowController: ImageInfoWindowController?
     private let openRecentMenu = NSMenu(title: L10n.text("menu.openRecent"))
     private var backgroundCancellation: DecodeCancellation?
@@ -44,11 +45,20 @@ final class AppCoordinator: NSObject {
             onFolderAuthorizationRequest: { [weak self] folderURL in
                 self?.authorizeFolderAccess(to: folderURL)
             },
-            onShowInformation: { [weak self] model in self?.showInformation(model) },
             onMotionPlaybackChange: { [weak self] enabled in
                 guard let self else { return }
                 self.preferences.motionPlaybackEnabled = enabled
                 self.windowControllers.forEach { $0.applyMotionPreference() }
+            },
+            onShowInformation: { [weak self] viewer, model in self?.showInformation(model, from: viewer) },
+            onInformationChange: { [weak self] viewer, model in
+                guard let self, self.informationViewer === viewer,
+                      self.informationWindowController?.window?.isVisible == true else { return }
+                if let model {
+                    self.informationWindowController?.update(model: model)
+                } else {
+                    self.informationWindowController?.clear()
+                }
             },
             onClose: { [weak self] controller in self?.viewerWindowDidClose(controller) }
         )
@@ -64,12 +74,43 @@ final class AppCoordinator: NSObject {
         controller.showWindow(nil)
     }
 
-    func open(_ url: URL) {
-        let controller = windowControllers.first(where: { $0.session.currentURL == nil }) ?? makeWindowController()
-        controller.showWindow(nil)
-        controller.open(url)
-        NSDocumentController.shared.noteNewRecentDocumentURL(url)
+    func open(_ url: URL) { open([url]) }
+
+    func open(_ urls: [URL], replacing preferredViewer: ViewerWindowController? = nil) {
+        var replacement = preferredViewer
+        var files: [URL] = []
+        for url in urls {
+            if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                openInViewer([url], replacing: replacement)
+                replacement = nil
+            } else {
+                files.append(url)
+            }
+        }
+        if !files.isEmpty { openInViewer(files, replacing: replacement) }
+        for url in urls.prefix(10).reversed() {
+            NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        }
         refreshOpenRecentMenu()
+    }
+
+    private func openInViewer(_ urls: [URL], replacing preferredViewer: ViewerWindowController?) {
+        // An explicit new window is the destination even when the same image is already open.
+        if preferredViewer?.isAvailableForOpen != true, urls.count == 1,
+           let url = urls.first?.standardizedFileURL,
+           let existing = windowControllers.first(where: { $0.session.currentURL == url || $0.openFolderURL == url }) {
+            focus(existing)
+            return
+        }
+        let controller = preferredViewer ?? windowControllers.first(where: \.isAvailableForOpen) ?? makeWindowController()
+        focus(controller)
+        controller.open(urls)
+    }
+
+    private func focus(_ controller: ViewerWindowController) {
+        controller.window?.deminiaturize(nil)
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
     }
 
     @objc func newWindow(_ sender: Any?) { openEmptyWindow() }
@@ -82,18 +123,19 @@ final class AppCoordinator: NSObject {
 
     @objc func showOpenPanel(_ sender: Any?) {
         let presentingController = windowControllers.first(where: { $0.window?.isKeyWindow == true })
+            ?? windowControllers.first(where: { $0.window?.isMainWindow == true })
         let restoresSlideshow = presentingController?.suspendSlideshowForModalPanel() == true
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
         panel.prompt = "Open"
-        guard panel.runModal() == .OK, let url = panel.url else {
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else {
             presentingController?.restoreSlideshowAfterModalPanel(ifNeeded: restoresSlideshow)
             return
         }
         presentingController?.stopSlideshow()
-        open(url)
+        open(panel.urls, replacing: presentingController)
     }
 
     @objc func showWelcomeGuide(_ sender: Any?) {
@@ -171,6 +213,8 @@ final class AppCoordinator: NSObject {
         add(.information, to: fileMenu, action: #selector(ViewerWindowController.showImageInformation(_:)))
         add(.openWith, to: fileMenu, action: #selector(ViewerWindowController.openImageWith(_:)))
         add(.reload, to: fileMenu, action: #selector(ViewerWindowController.reloadImage(_:)))
+        add(.refreshFolder, to: fileMenu, action: #selector(ViewerWindowController.refreshFolder(_:)))
+        add(.browseFolder, to: fileMenu, action: #selector(ViewerWindowController.browseFolder(_:)))
         add(.revealInFinder, to: fileMenu, action: #selector(ViewerWindowController.revealImageInFinder(_:)))
         append(fileMenu, titled: "File", to: main)
 
@@ -179,6 +223,8 @@ final class AppCoordinator: NSObject {
         add(.next, to: viewMenu, action: #selector(ViewerWindowController.nextImage(_:)))
         add(.first, to: viewMenu, action: #selector(ViewerWindowController.firstImage(_:)))
         add(.last, to: viewMenu, action: #selector(ViewerWindowController.lastImage(_:)))
+        add(.toggleThumbnails, to: viewMenu, action: #selector(ViewerWindowController.toggleThumbnails(_:)))
+        add(.jumpToFilename, to: viewMenu, action: #selector(ViewerWindowController.jumpToFilename(_:)))
         viewMenu.addItem(.separator())
         add(.zoomIn, to: viewMenu, action: #selector(ViewerWindowController.zoomIn(_:)))
         add(.zoomOut, to: viewMenu, action: #selector(ViewerWindowController.zoomOut(_:)))
@@ -248,7 +294,7 @@ final class AppCoordinator: NSObject {
         target: AnyObject? = nil
     ) -> NSMenuItem {
         let definition = CommandCatalog.definition(for: identifier)
-        let item = NSMenuItem(title: definition.title, action: action, keyEquivalent: definition.keyEquivalent)
+        let item = NSMenuItem(title: L10n.text(definition.title), action: action, keyEquivalent: definition.keyEquivalent)
         item.keyEquivalentModifierMask = definition.modifiers.appKitFlags
         item.target = target
         menu.addItem(item)
@@ -262,21 +308,25 @@ final class AppCoordinator: NSObject {
         item.state = preferences.showsViewerToolbar ? .on : .off
     }
 
-    private func showInformation(_ model: ImageInformationModel) {
-        if informationWindowController?.window?.isVisible == true {
+    private func showInformation(_ model: ImageInformationModel, from viewer: ViewerWindowController) {
+        if informationViewer === viewer, informationWindowController?.window?.isVisible == true {
             informationWindowController?.window?.orderOut(nil)
             return
         }
+        informationViewer = viewer
         if let informationWindowController {
             informationWindowController.update(model: model)
         } else {
             informationWindowController = ImageInfoWindowController(model: model)
         }
         informationWindowController?.showWindow(nil)
-        informationWindowController?.window?.makeKeyAndOrderFront(nil)
     }
 
     private func viewerWindowDidClose(_ controller: ViewerWindowController) {
+        if informationViewer === controller {
+            informationViewer = nil
+            informationWindowController?.window?.orderOut(nil)
+        }
         controller.releaseViewerMenuTargets(in: NSApplication.shared.mainMenu)
         windowControllers.removeAll { $0 === controller }
         let replacement = windowControllers.first(where: { $0.window?.isKeyWindow == true })

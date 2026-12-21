@@ -39,6 +39,7 @@ final class ViewerToolbarView: NSVisualEffectView {
             }
         }
 
+        setAccessibilityChildren(commandButtons)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),

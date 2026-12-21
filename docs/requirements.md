@@ -42,14 +42,14 @@ The configurations provide the same viewing features. They are alternative distr
 LightView shall:
 
 - Open supported images from Finder, the Dock, the File menu, Open Recent, and drag and drop.
-- Accept either individual image files or folders.
-- Scan the containing folder non-recursively and create an ordered list of supported images.
-- Rebuild the list when a folder is reopened. Reload refreshes the current file; continuous filesystem watching is out of scope for version 1.
+- Accept individual files, folders, or a temporary queue made from multiple selected images, including images from different folders.
+- Scan the containing folder in the background without recursion and create an ordered list of supported images. Load an explicitly selected image without waiting for the scan.
+- Refresh Folder rebuilds the list while preserving the current image and viewport. Reload refreshes the current file; continuous filesystem watching is out of scope.
 - Open multiple independent viewer windows.
 - Restore the most recently used window size and appearance settings.
 - Display an actionable error for unreadable, damaged, unsupported, or inaccessible files.
 
-The App Store build shall display the selected image immediately. If its parent folder is not authorized, it shall request folder access only when adjacent-file navigation is requested. A successful folder selection shall be stored as a read-only security-scoped bookmark.
+The App Store build shall display the selected image immediately. If its parent folder is not authorized, it shall request access when the user navigates to an adjacent file or chooses Browse This Folder. A cancelled request can be retried from the viewer. A successful folder selection shall be stored as a read-only security-scoped bookmark.
 
 ### 3.2 Image navigation
 
@@ -63,13 +63,13 @@ LightView shall provide:
 - Configurable adjacent-image preloading as Off, One Neighbor, or Two Neighbors.
 - Clear current-position feedback such as `12 / 240` without permanently occupying image space.
 
-Folder traversal is non-recursive in version 1. A thumbnail browser and folder tree are out of scope.
+A collapsible strip loads thumbnails for visible items and supports filename search and jumping.
 
 ### 3.3 Viewing and transforms
 
 LightView shall provide:
 
-- Fit to window.
+- Fit to window, with a default 100% cap that can be disabled in Settings. Manual zoom remains available.
 - Fill window.
 - Actual size at one image pixel per display point, adjusted correctly for Retina backing scale.
 - Zoom in and zoom out.
@@ -104,6 +104,7 @@ LightView shall provide:
 - Optional folder wrapping.
 - Full-screen operation.
 - Immediate cancellation when the user manually navigates.
+- Skip files that fail to decode and list them when playback ends. During ordinary browsing, show the failure inline and keep navigation available.
 
 ### 3.6 File information and system integration
 
@@ -114,6 +115,7 @@ LightView shall provide:
 - Reload file.
 - A live window title showing folder position, filename, zoom percentage, displayed and original pixel dimensions, byte size, exact format name (including HEIC versus HEIF), animation frame count when applicable, and application name.
 - File information showing name, path, byte size, pixel dimensions, format, frame count, DPI, bit depth, color model, color profile when available, creation date, and modification date.
+- Keep the information panel in sync when navigating and support copying the filename, dimensions, and EXIF. Show format notes only for the matching format.
 - Structured EXIF information when present: capture time, camera, lens, focal length, 35 mm equivalent, aperture, exposure time, ISO, exposure bias, metering, white balance, flash, software, and GPS coordinates.
 - A translucent lower-left EXIF canvas overlay toggled by a fixed shortcut. It shall not appear, and its command shall be unavailable, when the current image has no meaningful EXIF values.
 - Standard macOS application, File, View, Window, and Help menus.

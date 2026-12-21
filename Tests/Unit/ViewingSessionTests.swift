@@ -54,6 +54,24 @@ final class ViewingSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testSlideshowNavigationSkipsFailuresWithoutLoopingWhenOnlyCurrentImageIsUsable() {
+        let first = URL(fileURLWithPath: "/tmp/first.png")
+        let broken = URL(fileURLWithPath: "/tmp/broken.png")
+        let last = URL(fileURLWithPath: "/tmp/last.png")
+        let session = ViewingSession(loader: ControlledImageLoader())
+        session.catalog = FolderCatalog(selection: [first, broken, last])
+        session.navigationWraps = true
+        session.open(first)
+
+        XCTAssertTrue(session.navigate(.next, skipping: [broken]))
+        XCTAssertEqual(session.currentURL, last)
+        XCTAssertFalse(session.navigate(.previous, skipping: [broken, first]))
+        XCTAssertEqual(session.currentURL, last)
+        XCTAssertTrue(session.navigate(.previous))
+        XCTAssertEqual(session.currentURL, broken)
+    }
+
+    @MainActor
     func testReloadReopensCurrentURLWithoutOwningViewportState() {
         let loader = ControlledImageLoader()
         let session = ViewingSession(loader: loader)

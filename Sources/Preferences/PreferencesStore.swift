@@ -33,6 +33,7 @@ public final class PreferencesStore {
         case preloadLevel = "viewer.preloadLevel"
         case navigationWraps = "viewer.navigationWraps"
         case zoomStep = "viewer.zoomStep"
+        case allowsFitUpscaling = "viewer.allowsFitUpscaling"
         case initialZoomMode = "viewer.initialZoomMode"
         case showsWelcomeGuide = "interface.showsWelcomeGuide"
         case showsViewerToolbar = "interface.showsViewerToolbar"
@@ -97,6 +98,11 @@ public final class PreferencesStore {
             let value = Self.zoomStepRange.contains(newValue) ? newValue : Self.defaultZoomStep
             defaults.set(value, forKey: Key.zoomStep.rawValue)
         }
+    }
+
+    public var allowsFitUpscaling: Bool {
+        get { defaults.bool(forKey: Key.allowsFitUpscaling.rawValue) }
+        set { defaults.set(newValue, forKey: Key.allowsFitUpscaling.rawValue) }
     }
 
     public var initialZoomMode: InitialZoomMode {

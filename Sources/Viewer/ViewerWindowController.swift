@@ -10,11 +10,18 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
     private let welcome = WelcomeViewController()
     private let container = DropContainerView()
     private lazy var viewerToolbar = ViewerToolbarView(target: self)
+    private lazy var thumbnails = ThumbnailStripView(target: self)
+    private lazy var browseButton = NSButton(title: L10n.text("browser.browseFolder"), target: self,
+                                              action: #selector(browseFolder(_:)))
+    private let canvasMessage = NSTextField(wrappingLabelWithString: "")
+    private var canvasBottom: NSLayoutConstraint?
+    private var thumbnailsRequested = false
     private let onOpenPanelRequest: () -> Void
     private let systemIntegration: SystemIntegration
     private let folderAccessProvider: any FolderAccessProvider
     private let onFolderAuthorizationRequest: (URL) -> AccessLease?
-    private let onShowInformation: (ImageInformationModel) -> Void
+    private let onShowInformation: (ViewerWindowController, ImageInformationModel) -> Void
+    private let onInformationChange: (ViewerWindowController, ImageInformationModel?) -> Void
     private let onClose: (ViewerWindowController) -> Void
     private var showsInformationAfterNextPresentation = false
     private var animationWorker: AnimationPlaybackWorker?
@@ -23,12 +30,19 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
     private var animationIsPlaying = false
     private var animationSpeed = 1.0
     private var resumesAnimationAfterOcclusion = false
-    private var currentImageAccessLease: AccessLease?
+    private var imageAccessLeases: [AccessLease] = []
     private var folderAccessLease: AccessLease?
-    private var folderNavigationDenied = false
+    private var folderURL: URL?
+    private(set) var openFolderURL: URL?
+    private var scanGeneration: UInt64 = 0
+    private var isScanning = false
     private var exifOverlayRequested = false
-    private lazy var slideshowController = SlideshowController { [weak self] direction in
-        MainActor.assumeIsolated { self?.session.navigate(direction) ?? false }
+    private var slideshowFailures: [URL] = []
+    private var skippedImages: Set<URL> = []
+    private lazy var slideshowController = SlideshowController(onReachedEnd: { [weak self] in
+        MainActor.assumeIsolated { self?.reportSlideshowFailures() }
+    }) { [weak self] direction in
+        MainActor.assumeIsolated { self?.advanceSlideshow(direction) ?? false }
     }
 
     init(
@@ -38,8 +52,9 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
         folderAccessProvider: any FolderAccessProvider,
         onOpenPanelRequest: @escaping () -> Void,
         onFolderAuthorizationRequest: @escaping (URL) -> AccessLease?,
-        onShowInformation: @escaping (ImageInformationModel) -> Void,
         onMotionPlaybackChange: @escaping (Bool) -> Void,
+        onShowInformation: @escaping (ViewerWindowController, ImageInformationModel) -> Void,
+        onInformationChange: @escaping (ViewerWindowController, ImageInformationModel?) -> Void,
         onClose: @escaping (ViewerWindowController) -> Void
     ) {
         self.session = session
@@ -49,6 +64,7 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
         self.onOpenPanelRequest = onOpenPanelRequest
         self.onFolderAuthorizationRequest = onFolderAuthorizationRequest
         self.onShowInformation = onShowInformation
+        self.onInformationChange = onInformationChange
         self.onClose = onClose
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 820, height: 620),
@@ -63,11 +79,23 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
         }
         window.setFrameAutosaveName("LightView.ViewerWindow")
         window.title = "LightView"
-        container.onOpenURL = { [weak self] url in self?.open(url) }
+        container.onOpenURLs = { [weak self] urls in self?.open(urls) }
+        thumbnails.onSelect = { [weak self] url in self?.selectImage(url) }
+        browseButton.toolTip = L10n.text("folderAccess.message")
+        browseButton.setAccessibilityIdentifier("browser.browseFolder")
+        canvasMessage.textColor = .labelColor
+        canvasMessage.drawsBackground = true
+        canvasMessage.backgroundColor = .windowBackgroundColor
+        canvasMessage.alignment = .center
+        canvasMessage.maximumNumberOfLines = 5
+        canvasMessage.setAccessibilityIdentifier("viewer.message")
+        canvasMessage.isSelectable = true
+        canvasMessage.isHidden = true
         canvas.onHigherResolutionRequest = { [weak self] targetPixelSize in
             self?.loadCurrentImage(at: targetPixelSize)
         }
         canvas.onMotionPlaybackChange = onMotionPlaybackChange
+        canvas.makeContextMenu = { [weak self] in self?.makeImageContextMenu() }
         canvas.onPresentationChange = { [weak self] in self?.updatePresentationChrome() }
         window.contentView = container
         welcome.onOpen = { [weak self] in self?.onOpenPanelRequest() }
@@ -81,43 +109,192 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
 
     required init?(coder: NSCoder) { nil }
 
-    func open(_ url: URL) {
-        slideshowController.manualNavigationOccurred()
-        do {
-            folderNavigationDenied = false
-            var isDirectory: ObjCBool = false
-            FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
-            if isDirectory.boolValue {
-                let lease = try folderAccessProvider.authorizeFolder(at: url)
-                let catalog = try FolderCatalog(directoryURL: url, sort: preferences.catalogSort)
-                guard let first = catalog.entries.first else {
-                    throw ImageLoadError.decodeFailed("No supported images in this folder")
-                }
-                replaceFolderLease(with: lease)
-                replaceImageLease(with: nil)
-                session.catalog = catalog
-                session.open(first.url, targetPixelSize: decodeTargetSize)
-            } else {
-                let imageLease = try folderAccessProvider.accessImage(at: url)
-                let folder = url.deletingLastPathComponent()
-                let restoredFolderLease = try folderAccessProvider.restorePersistedAccess(to: folder)
-                replaceImageLease(with: imageLease)
-                replaceFolderLease(with: restoredFolderLease)
-                session.catalog = restoredFolderLease.flatMap { _ in
-                    try? FolderCatalog(directoryURL: folder, sort: preferences.catalogSort)
-                }
-                session.open(url, targetPixelSize: decodeTargetSize)
+    var isAvailableForOpen: Bool { session.currentURL == nil && folderURL == nil }
+
+    func open(_ urls: [URL]) {
+        let selection = FolderCatalog(selection: urls)
+        guard let first = selection.entries.first?.url else { return }
+        stopSlideshow()
+        scanGeneration &+= 1
+        isScanning = false
+        folderURL = nil
+        openFolderURL = nil
+        canvas.viewportState = ViewportState(mode: preferences.initialZoomMode.viewportMode)
+        folderAccessLease = nil
+        imageAccessLeases = []
+        session.accessErrors = [:]
+        session.catalog = nil
+
+        if selection.entries.count > 1 {
+            for entry in selection.entries { acquireImageAccess(entry.url) }
+            session.catalog = selection
+            updateBrowser(resetSearch: true)
+            openImage(first)
+            return
+        }
+
+        var isDirectory: ObjCBool = false
+        FileManager.default.fileExists(atPath: first.path, isDirectory: &isDirectory)
+        if isDirectory.boolValue {
+            session.clear()
+            folderURL = first
+            openFolderURL = first
+            do {
+                let lease = try folderAccessProvider.authorizeFolder(at: first)
+                scanFolder(first, using: lease, resetSearch: true)
+            } catch {
+                showFolderProblem(error.localizedDescription)
             }
-        } catch let error as ImageLoadError {
-            present(.failed(url: url, error: error, generation: session.generation))
-        } catch {
-            present(.failed(url: url, error: .decodeFailed(error.localizedDescription), generation: session.generation))
+        } else {
+            folderURL = first.deletingLastPathComponent()
+            acquireImageAccess(first)
+            openImage(first)
+            if let folderURL, let lease = try? folderAccessProvider.restorePersistedAccess(to: folderURL) {
+                scanFolder(folderURL, using: lease, resetSearch: true)
+            } else {
+                updateBrowser(resetSearch: true)
+            }
         }
     }
 
+    private func acquireImageAccess(_ url: URL) {
+        do {
+            imageAccessLeases.append(try folderAccessProvider.accessImage(at: url))
+        } catch let error as ImageLoadError {
+            session.accessErrors[url] = error
+        } catch {
+            session.accessErrors[url] = .decodeFailed(error.localizedDescription)
+        }
+    }
+
+    private func openImage(_ url: URL) {
+        session.open(url, targetPixelSize: decodeTargetSize)
+    }
+
+    private func scanFolder(_ folder: URL, using lease: AccessLease, resetSearch: Bool = false,
+                            navigateAfterScan direction: CatalogDirection? = nil) {
+        scanGeneration &+= 1
+        let generation = scanGeneration
+        let sort = preferences.catalogSort
+        isScanning = true
+        folderAccessLease = lease
+        updateBrowser(resetSearch: resetSearch)
+        if session.currentURL == nil {
+            embed(canvas)
+            showCanvasMessage(L10n.text("browser.scanning"))
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = withExtendedLifetime(lease) { Result { try FolderCatalog(directoryURL: folder, sort: sort) } }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, generation == self.scanGeneration else { return }
+                self.isScanning = false
+                switch result {
+                case .success(var catalog):
+                    let current = self.session.currentURL
+                    if let current {
+                        if catalog.index(of: current) != nil {
+                            self.session.accessErrors.removeValue(forKey: current)
+                        } else {
+                            catalog = catalog.retaining(current, at: self.session.catalog?.index(of: current) ?? 0)
+                        }
+                    }
+                    self.session.catalog = catalog
+                    self.updateBrowser()
+                    if current != nil {
+                        if let direction { self.navigateManually(direction) }
+                        self.updatePresentationChrome()
+                    } else if let first = catalog.entries.first {
+                        self.openImage(first.url)
+                    } else {
+                        self.showCanvasMessage(L10n.text("browser.emptyFolder"))
+                    }
+                case .failure(let error):
+                    self.showFolderProblem(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    @objc func browseFolder(_ sender: Any?) {
+        requestFolderAccess()
+    }
+
+    private func requestFolderAccess(navigateAfterScan direction: CatalogDirection? = nil) {
+        guard let folderURL, !isScanning else { return }
+        if let folderAccessLease {
+            scanFolder(folderURL, using: folderAccessLease, navigateAfterScan: direction)
+        } else if let lease = onFolderAuthorizationRequest(folderURL) {
+            scanFolder(folderURL, using: lease, navigateAfterScan: direction)
+        }
+    }
+
+    @objc func refreshFolder(_ sender: Any?) {
+        guard !isScanning, session.catalog?.directoryURL != nil else { return }
+        requestFolderAccess()
+    }
+
+    @objc func toggleThumbnails(_ sender: Any?) {
+        thumbnailsRequested.toggle()
+        if thumbnailsRequested { embed(canvas) }
+        updateBrowserVisibility()
+        window?.makeFirstResponder(canvas)
+    }
+
+    @objc func jumpToFilename(_ sender: Any?) {
+        guard session.catalog != nil else { return }
+        thumbnailsRequested = true
+        embed(canvas)
+        updateBrowserVisibility()
+        thumbnails.focusSearch()
+    }
+
+    private func selectImage(_ url: URL) {
+        stopSlideshow()
+        if url != session.currentURL || canvas.superview == nil { openImage(url) }
+        window?.makeFirstResponder(canvas)
+    }
+
+    private func updateBrowser(resetSearch: Bool = false) {
+        thumbnails.accessLeases = imageAccessLeases + [folderAccessLease].compactMap { $0 }
+        thumbnails.setCatalog(session.catalog, currentURL: session.currentURL, canRefresh: !isScanning, resetSearch: resetSearch)
+        updateBrowserVisibility()
+        viewerToolbar.refreshAvailability(using: self)
+    }
+
+    private func updateBrowserVisibility() {
+        let visible = thumbnailsRequested && session.catalog != nil
+        thumbnails.isHidden = !visible
+        canvasBottom?.constant = visible ? -112 : 0
+        if visible { thumbnails.resume() } else { thumbnails.suspend() }
+        browseButton.isHidden = session.catalog != nil || folderURL == nil || isScanning
+        browseButton.toolTip = L10n.text("folderAccess.message")
+        browseButton.title = L10n.text(folderAccessLease == nil ? "browser.browseFolder" : "browser.refresh")
+    }
+
+    private func showFolderProblem(_ reason: String) {
+        updateBrowser()
+        browseButton.toolTip = reason
+        if session.currentURL == nil {
+            embed(canvas)
+            canvas.clearImage()
+            showCanvasMessage(reason)
+        } else if let window {
+            let alert = NSAlert()
+            alert.messageText = L10n.text("browser.scanFailed")
+            alert.informativeText = reason
+            alert.beginSheetModal(for: window)
+        }
+    }
+
+    private func showCanvasMessage(_ message: String?) {
+        canvasMessage.stringValue = message ?? ""
+        canvasMessage.isHidden = message == nil
+    }
+
     func showWelcome() {
-        slideshowController.stop()
+        stopSlideshow()
         stopAnimation()
+        showCanvasMessage(nil)
         canvas.clearImage()
         canvas.setEXIFOverlay(rows: nil)
         embed(welcome.view)
@@ -125,8 +302,9 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
     }
 
     func showEmptyCanvas() {
-        slideshowController.stop()
+        stopSlideshow()
         stopAnimation()
+        showCanvasMessage(nil)
         canvas.clearImage()
         canvas.setEXIFOverlay(rows: nil)
         embed(canvas)
@@ -137,12 +315,10 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
     @objc func previousImage(_ sender: Any?) { navigateManually(.previous) }
     @objc func nextImage(_ sender: Any?) { navigateManually(.next) }
     @objc func firstImage(_ sender: Any?) {
-        slideshowController.manualNavigationOccurred()
-        if let entry = session.catalog?.entries.first { session.open(entry.url, targetPixelSize: decodeTargetSize) }
+        if let entry = session.catalog?.entries.first { selectImage(entry.url) }
     }
     @objc func lastImage(_ sender: Any?) {
-        slideshowController.manualNavigationOccurred()
-        if let entry = session.catalog?.entries.last { session.open(entry.url, targetPixelSize: decodeTargetSize) }
+        if let entry = session.catalog?.entries.last { selectImage(entry.url) }
     }
     @objc func zoomIn(_ sender: Any?) { canvas.zoom(by: preferences.zoomStep) }
     @objc func zoomOut(_ sender: Any?) { canvas.zoom(by: 1 / preferences.zoomStep) }
@@ -159,7 +335,11 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
     @objc func flipHorizontal(_ sender: Any?) { canvas.viewportState.isFlippedHorizontally.toggle() }
     @objc func flipVertical(_ sender: Any?) { canvas.viewportState.isFlippedVertically.toggle() }
     @objc func toggleViewerFullScreen(_ sender: Any?) { window?.toggleFullScreen(sender) }
-    @objc func reloadImage(_ sender: Any?) { session.reload(targetPixelSize: decodeTargetSize) }
+    @objc func reloadImage(_ sender: Any?) {
+        guard let url = session.currentURL else { return }
+        if session.accessErrors.removeValue(forKey: url) != nil { acquireImageAccess(url) }
+        openImage(url)
+    }
     @objc func toggleAnimationPlayback(_ sender: Any?) {
         performAnimationCommand(.toggle)
     }
@@ -184,7 +364,7 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
         if slideshowController.state == .stopped {
             startSlideshow(direction: .next)
         } else {
-            slideshowController.stop()
+            stopSlideshow()
         }
     }
     @objc func startReverseSlideshow(_ sender: Any?) {
@@ -197,6 +377,32 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
         case .stopped: break
         }
     }
+    private func makeImageContextMenu() -> NSMenu? {
+        guard session.currentURL != nil else { return nil }
+        let menu = NSMenu()
+        let commands: [(String, Selector)] = [
+            ("context.fit", #selector(fitToWindow(_:))),
+            ("context.actualSize", #selector(actualSize(_:))),
+            ("context.information", #selector(showImageInformation(_:))),
+            ("context.reveal", #selector(revealImageInFinder(_:))),
+            ("context.copyFile", #selector(copyCurrentFile(_:))),
+        ]
+        for (index, command) in commands.enumerated() {
+            if index == 2 { menu.addItem(.separator()) }
+            let item = NSMenuItem(title: L10n.text(command.0), action: command.1, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func copyCurrentFile(_ sender: Any?) {
+        guard let url = session.currentURL, FileManager.default.isReadableFile(atPath: url.path) else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.writeObjects([url as NSURL])
+    }
+
     @objc func revealImageInFinder(_ sender: Any?) {
         guard let url = session.currentURL else { return }
         systemIntegration.revealInFinder(url)
@@ -217,16 +423,21 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
         systemIntegration.openWith(url, applicationURL: applicationURL)
     }
     @objc func showImageInformation(_ sender: Any?) {
-        guard let url = session.currentURL, let asset = session.currentAsset else { return }
+        guard let model = informationModel else { return }
+        onShowInformation(self, model)
+    }
+
+    private var informationModel: ImageInformationModel? {
+        guard let url = session.currentURL, let asset = session.currentAsset else { return nil }
         let values = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
-        onShowInformation(ImageInformationModel(
+        return ImageInformationModel(
             url: url,
             format: asset.format,
             frameCount: asset.frameCount,
             metadata: asset.metadata,
             creationDate: values?.creationDate,
             modificationDate: values?.contentModificationDate
-        ))
+        )
     }
     func showImageInformationWhenReady() {
         guard session.currentAsset == nil else {
@@ -278,7 +489,11 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
     func windowWillClose(_ notification: Notification) {
         canvas.motion.select(nil)
         slideshowController.stop()
+        scanGeneration &+= 1
+        thumbnails.suspend()
         stopAnimation()
+        session.onStateChange = nil
+        session.clear()
         onClose(self)
     }
 
@@ -302,6 +517,22 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
             #selector(toggleSlideshowPause(_:)),
         ]
         guard let action = item.action else { return true }
+        if action == #selector(browseFolder(_:)) { return folderURL != nil && !isScanning && session.catalog == nil }
+        if action == #selector(refreshFolder(_:)) { return session.catalog?.directoryURL != nil && !isScanning }
+        if action == #selector(toggleThumbnails(_:)) {
+            if let menuItem = item as? NSMenuItem {
+                menuItem.title = L10n.text(thumbnailsRequested ? "browser.hideThumbnails" : "browser.showThumbnails")
+                menuItem.state = thumbnailsRequested ? .on : .off
+            }
+            return session.catalog != nil
+        }
+        if action == #selector(jumpToFilename(_:)) { return session.catalog != nil }
+        if action == #selector(copyCurrentFile(_:)) {
+            return session.currentURL.map { FileManager.default.isReadableFile(atPath: $0.path) } ?? false
+        }
+        if action == #selector(reloadImage(_:)) || action == #selector(revealImageInFinder(_:)) {
+            return session.currentURL != nil
+        }
         if action == #selector(toggleAnimationPlayback(_:)), let menuItem = item as? NSMenuItem {
             menuItem.title = animationIsPlaying ? "Pause Animation" : "Play Animation"
         }
@@ -326,17 +557,18 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
             menuItem.state = slideshowController.state == .paused ? .on : .off
         }
         if slideshowActions.contains(action) {
+            guard !thumbnails.isEditingSearch else { return false }
             if action == #selector(toggleSlideshowPause(_:)) {
                 return slideshowController.state != .stopped
             }
-            return (session.catalog?.entries.count ?? 0) > 1 && session.currentAsset != nil
+            return slideshowController.state != .stopped || ((session.catalog?.entries.count ?? 0) > 1 && session.currentURL != nil)
         }
         if action == #selector(previousImage(_:)) || action == #selector(nextImage(_:)) {
-            guard session.currentAsset != nil, !folderNavigationDenied else { return false }
-            return session.catalog == nil || (session.catalog?.entries.count ?? 0) > 1
+            guard session.currentURL != nil, !thumbnails.isEditingSearch else { return false }
+            return session.catalog.map { $0.entries.count > 1 } ?? !isScanning
         }
         if action == #selector(firstImage(_:)) || action == #selector(lastImage(_:)) {
-            return (session.catalog?.entries.count ?? 0) > 1 && session.currentAsset != nil
+            return !thumbnails.isEditingSearch && (session.catalog?.entries.count ?? 0) > 1 && session.currentURL != nil
         }
         return imageActions.contains(action) ? session.currentAsset != nil : true
     }
@@ -353,22 +585,29 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
 
     private func refreshForDisplayChange() {
         canvas.layer?.contentsScale = window?.backingScaleFactor ?? 1
-        guard session.currentURL != nil else { return }
+        guard session.currentAsset != nil else { return }
         session.reload(targetPixelSize: decodeTargetSize)
     }
 
     private func present(_ state: ViewingState) {
         switch state {
         case .empty:
+            onInformationChange(self, nil)
             showWelcome()
         case .loading(let url, _):
             canvas.motion.select(nil)
             stopAnimation()
+            embed(canvas)
+            showCanvasMessage(nil)
+            thumbnails.select(url)
+            canvas.clearImage()
+            onInformationChange(self, nil)
             canvas.setEXIFOverlay(rows: nil)
             window?.title = "Loading \(url.lastPathComponent)…"
             viewerToolbar.refreshAvailability(using: self)
         case .presenting(let url, let asset, _):
             stopAnimation()
+            showCanvasMessage(nil)
             resizeWindowIfNeeded(for: asset)
             switch asset {
             case .raster(let raster):
@@ -381,21 +620,31 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
             }
             embed(canvas)
             updatePresentationChrome()
-            window?.makeFirstResponder(canvas)
+            if window?.firstResponder is NSTextView == false {
+                window?.makeFirstResponder(canvas)
+            }
+            onInformationChange(self, informationModel)
             if showsInformationAfterNextPresentation {
                 showsInformationAfterNextPresentation = false
                 showImageInformation(nil)
             }
         case .failed(let url, let error, _):
             showsInformationAfterNextPresentation = false
+            onInformationChange(self, nil)
+            stopAnimation()
+            embed(canvas)
+            canvas.clearImage()
             canvas.setEXIFOverlay(rows: nil)
-            showWelcome()
-            window?.title = "Couldn’t open \(url.lastPathComponent)"
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = L10n.text("error.openImage")
-            alert.informativeText = error.userFacingDescription
-            if let window { alert.beginSheetModal(for: window) }
+            showCanvasMessage("\(url.lastPathComponent)\n\(error.userFacingDescription)")
+            updatePresentationChrome()
+            if window?.isKeyWindow == true { window?.makeFirstResponder(canvas) }
+            if slideshowController.state != .stopped {
+                recordSlideshowFailure(url)
+                if slideshowController.state == .running, let direction = slideshowController.activeDirection,
+                   !advanceSlideshow(direction) {
+                    stopSlideshow()
+                }
+            }
         }
     }
 
@@ -406,6 +655,12 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
     private func updatePresentationChrome() {
         guard let url = session.currentURL, let asset = session.currentAsset else {
             canvas.setEXIFOverlay(rows: nil)
+            if case .failed(let url, _, _) = session.state {
+                let position = session.catalog.flatMap { catalog in
+                    catalog.index(of: url).map { "\($0 + 1)/\(catalog.entries.count) · " }
+                } ?? ""
+                window?.title = position + url.lastPathComponent + " · " + L10n.text("error.openImage")
+            }
             viewerToolbar.refreshAvailability(using: self)
             return
         }
@@ -463,6 +718,7 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
         applyMotionPreference()
         session.navigationWraps = preferences.navigationWraps
         session.neighborPreloadCount = preferences.preloadLevel.neighborCount
+        canvas.allowsFitUpscaling = preferences.allowsFitUpscaling
         canvas.viewerBackgroundColor = preferences.viewerBackground.color(
             customHex: preferences.customBackgroundColorHex
         )
@@ -486,52 +742,58 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
 
     func stopSlideshow() {
         slideshowController.stop()
+        reportSlideshowFailures()
     }
 
     private func navigateManually(_ direction: CatalogDirection) {
-        slideshowController.manualNavigationOccurred()
-        if session.catalog == nil, !folderNavigationDenied,
-           let currentURL = session.currentURL {
-            let folder = currentURL.deletingLastPathComponent()
-            guard let lease = onFolderAuthorizationRequest(folder) else {
-                folderNavigationDenied = true
-                showFolderAccessCancelledMessage()
-                return
-            }
-            do {
-                let catalog = try FolderCatalog(directoryURL: folder, sort: preferences.catalogSort)
-                replaceFolderLease(with: lease)
-                session.catalog = catalog
-            } catch {
-                lease.end()
-                showFolderAccessCancelledMessage()
-                return
-            }
+        stopSlideshow()
+        if session.catalog == nil {
+            requestFolderAccess(navigateAfterScan: direction)
+        } else {
+            session.targetPixelSize = decodeTargetSize
+            session.navigate(direction)
         }
-        session.navigate(direction)
-    }
-
-    private func replaceImageLease(with lease: AccessLease?) {
-        currentImageAccessLease?.end()
-        currentImageAccessLease = lease
-    }
-
-    private func replaceFolderLease(with lease: AccessLease?) {
-        folderAccessLease?.end()
-        folderAccessLease = lease
-    }
-
-    private func showFolderAccessCancelledMessage() {
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = L10n.text("folderAccess.cancelledTitle")
-        alert.informativeText = L10n.text("folderAccess.cancelledMessage")
-        if let window { alert.beginSheetModal(for: window) }
     }
 
     private func startSlideshow(direction: CatalogDirection) {
-        guard (session.catalog?.entries.count ?? 0) > 1, session.currentAsset != nil else { return }
+        guard (session.catalog?.entries.count ?? 0) > 1, let url = session.currentURL else { return }
+        if slideshowController.state == .stopped {
+            skippedImages.removeAll()
+            if case .failed = session.state { recordSlideshowFailure(url) }
+        }
         try? slideshowController.start(direction: direction, interval: preferences.slideshowInterval)
+    }
+
+    private func advanceSlideshow(_ direction: CatalogDirection) -> Bool {
+        if case .loading = session.state { return true }
+        session.targetPixelSize = decodeTargetSize
+        return session.navigate(direction, skipping: skippedImages)
+    }
+
+    private func recordSlideshowFailure(_ url: URL) {
+        if skippedImages.insert(url).inserted { slideshowFailures.append(url) }
+    }
+
+    private func reportSlideshowFailures() {
+        defer {
+            slideshowFailures.removeAll()
+            skippedImages.removeAll()
+        }
+        guard !slideshowFailures.isEmpty, let window else { return }
+        let alert = NSAlert()
+        alert.messageText = L10n.text("slideshow.skipped")
+        let list = NSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 140))
+        list.isEditable = false
+        list.font = .systemFont(ofSize: 12)
+        list.string = slideshowFailures.map(\.path).joined(separator: "\n")
+        let scroll = NSScrollView(frame: list.frame)
+        scroll.hasVerticalScroller = true
+        list.autoresizingMask = [.width]
+        list.isVerticallyResizable = true
+        list.textContainer?.widthTracksTextView = true
+        scroll.documentView = list
+        alert.accessoryView = scroll
+        alert.beginSheetModal(for: window)
     }
 
     func bindViewerMenuTargets(in menu: NSMenu?) {
@@ -562,6 +824,8 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
         #selector(rotateLeft(_:)), #selector(rotateRight(_:)), #selector(flipHorizontal(_:)),
         #selector(flipVertical(_:)), #selector(toggleViewerFullScreen(_:)),
         #selector(reloadImage(_:)), #selector(revealImageInFinder(_:)),
+        #selector(refreshFolder(_:)), #selector(browseFolder(_:)),
+        #selector(toggleThumbnails(_:)), #selector(jumpToFilename(_:)),
         #selector(openImageWith(_:)), #selector(showImageInformation(_:)),
         #selector(toggleAnimationPlayback(_:)), #selector(previousAnimationFrame(_:)),
         #selector(nextAnimationFrame(_:)), #selector(decreaseAnimationSpeed(_:)),
@@ -617,12 +881,7 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
                 startAnimationTimerIfVisible()
             }
         case .failure(let error):
-            stopAnimation()
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = L10n.text("error.playAnimation")
-            alert.informativeText = error.localizedDescription
-            if let window { alert.beginSheetModal(for: window) }
+            session.failCurrentImage((error as? ImageLoadError) ?? .decodeFailed(error.localizedDescription))
         }
     }
 
@@ -658,23 +917,41 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
             viewerToolbar.refreshAvailability(using: self)
             return
         }
+        canvasBottom = nil
         container.subviews.forEach { $0.removeFromSuperview() }
         view.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(view)
+        let bottom = view.bottomAnchor.constraint(equalTo: container.bottomAnchor)
         NSLayoutConstraint.activate([
             view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             view.topAnchor.constraint(equalTo: container.topAnchor),
-            view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            bottom,
         ])
-        guard view === canvas else { return }
-        viewerToolbar.translatesAutoresizingMaskIntoConstraints = false
+        guard view === canvas else {
+            thumbnails.suspend()
+            return
+        }
+        canvasBottom = bottom
+        for overlay in [viewerToolbar, thumbnails, canvasMessage, browseButton] as [NSView] {
+            overlay.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(overlay)
+        }
         viewerToolbar.isHidden = !preferences.showsViewerToolbar
-        container.addSubview(viewerToolbar)
         NSLayoutConstraint.activate([
-            viewerToolbar.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            viewerToolbar.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
+            viewerToolbar.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
+            viewerToolbar.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -16),
+            thumbnails.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            thumbnails.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            thumbnails.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            thumbnails.heightAnchor.constraint(equalToConstant: 112),
+            canvasMessage.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 28),
+            canvasMessage.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -28),
+            canvasMessage.centerYAnchor.constraint(equalTo: canvas.centerYAnchor),
+            browseButton.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -12),
+            browseButton.topAnchor.constraint(equalTo: canvas.topAnchor, constant: 12),
         ])
+        updateBrowserVisibility()
         viewerToolbar.refreshAvailability(using: self)
     }
 }
@@ -702,7 +979,7 @@ private extension InitialZoomMode {
 
 @MainActor
 private final class DropContainerView: NSView {
-    var onOpenURL: ((URL) -> Void)?
+    var onOpenURLs: (([URL]) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -714,9 +991,10 @@ private final class DropContainerView: NSView {
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let string = sender.draggingPasteboard.string(forType: .fileURL),
-              let url = URL(string: string) else { return false }
-        onOpenURL?(url)
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                                                       options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        guard let urls, !urls.isEmpty else { return false }
+        onOpenURLs?(urls)
         return true
     }
 }

@@ -19,11 +19,11 @@ The current Direct release is signed with Apple Developer ID and notarized for p
 
 ## Highlights
 
-- Native multiwindow viewer with drag and drop, Open Recent, Finder open events, and non-recursive folder navigation.
-- Fit, fill, actual size, pointer-anchored zoom, pan, rotate, flip, and full screen. The live window title shows folder position, filename, zoom, displayed/original dimensions, file size, format, and animation frame count when applicable.
-- Structured EXIF display for ImageIO formats, including HEIC: press **E** for a translucent canvas overlay, or **Command-I** for the complete File & Image / EXIF information window. Images without meaningful EXIF never show an empty overlay.
+- Native multiwindow viewer with drag and drop, Open Recent, and non-recursive folder navigation. Finder and the Open dialog can group selected images across folders into one temporary queue. The collapsible thumbnail strip loads only visible previews and can find an image by filename.
+- Fit, fill, actual size, pointer-anchored zoom, pan, rotate, flip, and full screen. Fit to Window is capped at 100% by default; Settings can allow upscaling. The live window title shows folder position, filename, zoom, displayed/original dimensions, file size, format, and animation frame count when applicable.
+- Structured EXIF display for ImageIO formats, including HEIC: press **E** for a translucent canvas overlay, or **Command-I** for the live File & Image / EXIF panel, with buttons to copy the filename, dimensions, or EXIF. Images without meaningful EXIF never show an empty overlay.
 - Static ImageIO formats, safe NanoSVG-based SVG rendering, static/animated WebP fallback through decoder-only libwebp, plus GIF and APNG playback.
-- Forward and reverse slideshows with configurable timing and optional folder wrapping.
+- Forward and reverse slideshows with configurable timing and optional folder wrapping. Damaged images show an inline error during browsing; slideshows skip them and list skipped files when playback ends.
 - Typed AppKit preferences for appearance, background, folder order, wrapping, preload, zoom, slideshow interval, energy saving, window resize, and welcome-guide visibility.
 - Two configurations from the same source: unsandboxed Direct and sandboxed App Store.
 - Original LightView app icon supplied through a Catalina-compatible macOS Asset Catalog, with 16–1024 px representations.
@@ -56,6 +56,12 @@ Turn the switch off to stop playback and view subsequent photos as stills. Turni
 
 Missing, mismatched, or unsupported clips leave the still usable.
 
+## Opening from Finder
+
+LightView appears in **Open With** for JPEG, PNG, GIF, HEIC, HEIF and WebP. To make it the default for a format, select one of those files in Finder, choose **Get Info → Open with → LightView**, and click **Change All**.
+
+**Command-O** replaces the current viewer. Opening a file that's already visible brings its viewer forward. For a separate viewer, use **Command-N** first. Double-click an image to zoom around the pointer; double-click again to fit the whole image. Right-click for zoom, information, Finder, and file-copy actions.
+
 ## Fixed shortcuts
 
 | Action | Shortcut |
@@ -72,13 +78,16 @@ Missing, mismatched, or unsupported clips leave the still usable.
 | Play or pause animation | Space |
 | Start or stop slideshow | Return |
 | File information | Command-I |
-| Reload | Command-R |
+| Reload current image | Command-R |
+| Refresh folder and keep the current image | Shift-Command-R |
+| Show or hide thumbnails | Command-T |
+| Jump to filename | Command-F |
 
-Escape closes a viewer outside full screen. Mouse dragging or scrolling pans; trackpad pinch zooms around the interaction point. Shortcuts are intentionally not customizable. LightView does not implement copy, paste, rename, Trash/delete, or file-operation undo.
+Escape closes a viewer outside full screen. Mouse dragging or scrolling pans; trackpad pinch zooms around the interaction point. Shortcuts are intentionally not customizable. Copy Current File places a file reference on the clipboard for apps that accept files. LightView does not rename or delete source files.
 
 ## Direct and App Store behavior
 
-`Release-Direct` uses ordinary file access and has no App Sandbox entitlement. `Release-AppStore` is sandboxed with user-selected read-only access and app-scoped bookmarks. The selected image opens immediately, while adjacent navigation asks for its folder only when broader permission is needed. Both channels have the same viewing feature code and are alternatives, not side-by-side editions.
+`Release-Direct` uses ordinary file access and has no App Sandbox entitlement. `Release-AppStore` is sandboxed with user-selected read-only access and app-scoped bookmarks. The selected image opens before the folder scan finishes. When broader permission is needed, choose **Browse This Folder…** in the viewer or press an arrow key. You can retry after cancelling. Both channels have the same viewing feature code and are alternatives, not side-by-side editions.
 
 Local artifacts default to ad hoc signing with Hardened Runtime for verification. GitHub Direct arm64 and x86_64 DMGs, together with the applications they contain, are signed with Developer ID, notarized by Apple, and carry stapled tickets. App Store distribution still requires the correct distribution profile and store validation.
 
@@ -105,7 +114,7 @@ The build script compiles the x86_64/10.15 and arm64/11.0 slices separately, ver
 The release script builds separate Intel and Apple silicon DMGs, signs and notarizes both applications and disk images, creates the version tag, and publishes the assets through GitHub CLI. GitHub generates the source ZIP and TAR.GZ automatically from that tag.
 
 ```bash
-./scripts/release-github.sh 1.0.4
+./scripts/release-github.sh 1.0.5
 ```
 
 It reads the version from `Resources/Info.plist` and refuses a mismatched argument, dirty working tree, or existing tag. No credentials are stored in the repository. By default it uses the `LightView-Notary` notarytool Keychain profile and the first valid Developer ID Application identity. These can be overridden locally:
@@ -126,7 +135,7 @@ LIGHTVIEW_NOTARY_PROFILE=LightView-Notary \
 LIGHTVIEW_NOTARY_KEYCHAIN="$HOME/Library/Keychains/login.keychain-db" \
 LIGHTVIEW_CODE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
 LIGHTVIEW_GITHUB_REPOSITORY=longbai/lightview \
-./scripts/release-github.sh 1.0.4
+./scripts/release-github.sh 1.0.5
 ```
 
 For Mac App Store distribution, archive with the `Release-AppStore` configuration and upload using the checked-in export options. Xcode Automatic Signing supplies the App Store distribution identity and profile from the configured developer account; no credentials are stored in the project.

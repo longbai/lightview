@@ -14,6 +14,7 @@ final class PreferencesWindowController: NSWindowController {
     private let preloadPopup = NSPopUpButton()
     private let initialZoomPopup = NSPopUpButton()
     private let catalogSortPopup = NSPopUpButton()
+    private let limitFitButton = NSButton(checkboxWithTitle: L10n.text("preferences.limitFitZoom"), target: nil, action: nil)
     private let autoResizeButton = NSButton(checkboxWithTitle: "Resize window to fit newly opened images", target: nil, action: nil)
     private let zoomStepField = NSTextField()
     private let slideshowField = NSTextField()
@@ -56,13 +57,14 @@ final class PreferencesWindowController: NSWindowController {
         backgroundPopup.setAccessibilityIdentifier("preferences.background")
         navigationWrapsButton.setAccessibilityIdentifier("preferences.navigationWraps")
         catalogSortPopup.setAccessibilityIdentifier("preferences.catalogSort")
+        limitFitButton.setAccessibilityIdentifier("preferences.limitFitZoom")
         autoResizeButton.setAccessibilityIdentifier("preferences.autoResizeWindow")
 
         for control in [appearancePopup, backgroundPopup, preloadPopup, initialZoomPopup, catalogSortPopup] {
             control.target = self
             control.action = #selector(controlChanged(_:))
         }
-        for button in [navigationWrapsButton, welcomeButton, energySavingButton, autoResizeButton] {
+        for button in [navigationWrapsButton, welcomeButton, energySavingButton, autoResizeButton, limitFitButton] {
             button.target = self
             button.action = #selector(controlChanged(_:))
         }
@@ -90,7 +92,7 @@ final class PreferencesWindowController: NSWindowController {
         grid.rowSpacing = 10
         grid.columnSpacing = 14
 
-        let stack = NSStackView(views: [grid, navigationWrapsButton, autoResizeButton, welcomeButton, energySavingButton])
+        let stack = NSStackView(views: [grid, navigationWrapsButton, limitFitButton, autoResizeButton, welcomeButton, energySavingButton])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -118,6 +120,7 @@ final class PreferencesWindowController: NSWindowController {
         preloadPopup.selectItem(at: preferences.preloadLevel.rawValue)
         initialZoomPopup.selectItem(at: preferences.initialZoomMode.index)
         catalogSortPopup.selectItem(at: preferences.catalogSort.index)
+        limitFitButton.state = preferences.allowsFitUpscaling ? .off : .on
         autoResizeButton.state = preferences.autoResizesWindow ? .on : .off
         zoomStepField.doubleValue = preferences.zoomStep
         slideshowField.doubleValue = preferences.slideshowInterval
@@ -140,6 +143,7 @@ final class PreferencesWindowController: NSWindowController {
         preferences.preloadLevel = PreloadLevel(rawValue: preloadPopup.indexOfSelectedItem) ?? .one
         preferences.initialZoomMode = InitialZoomMode.allCases[safe: initialZoomPopup.indexOfSelectedItem] ?? .fit
         preferences.catalogSort = CatalogSort.allCases[safe: catalogSortPopup.indexOfSelectedItem] ?? .nameAscending
+        preferences.allowsFitUpscaling = limitFitButton.state != .on
         preferences.autoResizesWindow = autoResizeButton.state == .on
         preferences.zoomStep = zoomStepField.doubleValue
         preferences.slideshowInterval = slideshowField.doubleValue
