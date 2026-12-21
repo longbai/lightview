@@ -222,9 +222,10 @@ printf '%s\n' \
     "Native lightweight image viewer for macOS." \
     "" \
     "What's new:" \
-    "- Remove MP4 export and its Command-E shortcut after quality review." \
-    "- Tighten the App Store edition to user-selected read-only file access." \
-    "- Keep LightView focused on fast viewing, navigation, transforms, metadata, animation, and slideshows." \
+    "- Play Apple Live Photos with the original matching HEIC or JPEG and same-name MOV in one folder." \
+    "- Preview compatible Huawei motion photos with embedded video. Photos transferred without their video remain still." \
+    "- Use the LIVE switch to turn playback on or off across windows and restarts. Hold to replay." \
+    "- Browse selected images across folders, use the thumbnail strip and jump to a filename." \
     "" \
     "Downloads:" \
     "- Apple Silicon: LightView-$version-macos-arm64.dmg" \

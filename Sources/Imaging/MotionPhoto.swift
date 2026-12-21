@@ -28,8 +28,8 @@ final class MotionPhoto: Sendable {
                 return MotionPhoto(url: movie, temporary: false)
             }
 
-            let length = try file.seekToEnd()
-            guard length > 64 else { return nil }
+            let attributes = try FileManager.default.attributesOfItem(atPath: photo.path)
+            guard let length = (attributes[.size] as? NSNumber)?.uint64Value, length > 64 else { return nil }
 
             try file.seek(toOffset: length - min(length, 512))
             let tail = file.readData(ofLength: 512)

@@ -114,7 +114,7 @@ The build script compiles the x86_64/10.15 and arm64/11.0 slices separately, ver
 The release script builds separate Intel and Apple silicon DMGs, signs and notarizes both applications and disk images, creates the version tag, and publishes the assets through GitHub CLI. GitHub generates the source ZIP and TAR.GZ automatically from that tag.
 
 ```bash
-./scripts/release-github.sh 1.0.5
+./scripts/release-github.sh 1.0.6
 ```
 
 It reads the version from `Resources/Info.plist` and refuses a mismatched argument, dirty working tree, or existing tag. No credentials are stored in the repository. By default it uses the `LightView-Notary` notarytool Keychain profile and the first valid Developer ID Application identity. These can be overridden locally:
@@ -135,7 +135,7 @@ LIGHTVIEW_NOTARY_PROFILE=LightView-Notary \
 LIGHTVIEW_NOTARY_KEYCHAIN="$HOME/Library/Keychains/login.keychain-db" \
 LIGHTVIEW_CODE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
 LIGHTVIEW_GITHUB_REPOSITORY=longbai/lightview \
-./scripts/release-github.sh 1.0.5
+./scripts/release-github.sh 1.0.6
 ```
 
 For Mac App Store distribution, archive with the `Release-AppStore` configuration and upload using the checked-in export options. Xcode Automatic Signing supplies the App Store distribution identity and profile from the configured developer account; no credentials are stored in the project.

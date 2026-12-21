@@ -12,3 +12,6 @@ CODE_SIGNING_ALLOWED = NO
 CODE_SIGNING_REQUIRED = NO
 LIBRARY_SEARCH_PATHS = $(inherited) "$(PROJECT_DIR)/build/vendor/$(CURRENT_ARCH)"
 OTHER_LDFLAGS = $(inherited) -lwebpdemux -lwebpdecoder
+
+// Resolve the embedded Swift concurrency runtime on older macOS releases.
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks
