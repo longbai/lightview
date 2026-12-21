@@ -39,6 +39,7 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
         onOpenPanelRequest: @escaping () -> Void,
         onFolderAuthorizationRequest: @escaping (URL) -> AccessLease?,
         onShowInformation: @escaping (ImageInformationModel) -> Void,
+        onMotionPlaybackChange: @escaping (Bool) -> Void,
         onClose: @escaping (ViewerWindowController) -> Void
     ) {
         self.session = session
@@ -66,6 +67,7 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
         canvas.onHigherResolutionRequest = { [weak self] targetPixelSize in
             self?.loadCurrentImage(at: targetPixelSize)
         }
+        canvas.onMotionPlaybackChange = onMotionPlaybackChange
         canvas.onPresentationChange = { [weak self] in self?.updatePresentationChrome() }
         window.contentView = container
         welcome.onOpen = { [weak self] in self?.onOpenPanelRequest() }
@@ -248,6 +250,7 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        canvas.motion.isWindowActive = true
         bindViewerMenuTargets(in: NSApplication.shared.mainMenu)
     }
 
@@ -268,7 +271,12 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
         }
     }
 
+    func windowDidResignKey(_ notification: Notification) {
+        canvas.motion.isWindowActive = false
+    }
+
     func windowWillClose(_ notification: Notification) {
+        canvas.motion.select(nil)
         slideshowController.stop()
         stopAnimation()
         onClose(self)
@@ -354,16 +362,18 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
         case .empty:
             showWelcome()
         case .loading(let url, _):
+            canvas.motion.select(nil)
             stopAnimation()
             canvas.setEXIFOverlay(rows: nil)
             window?.title = "Loading \(url.lastPathComponent)…"
             viewerToolbar.refreshAvailability(using: self)
-        case .presenting(_, let asset, _):
+        case .presenting(let url, let asset, _):
             stopAnimation()
             resizeWindowIfNeeded(for: asset)
             switch asset {
             case .raster(let raster):
                 canvas.asset = raster
+                canvas.motion.select(url)
             case .animation(let animation):
                 present(animation: animation)
             case .vector:
@@ -445,7 +455,12 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
         window.setFrame(window.constrainFrameRect(window.frame, to: screen), display: true)
     }
 
+    func applyMotionPreference() {
+        canvas.setMotionEnabled(preferences.motionPlaybackEnabled)
+    }
+
     func applyPreferences() {
+        applyMotionPreference()
         session.navigationWraps = preferences.navigationWraps
         session.neighborPreloadCount = preferences.preloadLevel.neighborCount
         canvas.viewerBackgroundColor = preferences.viewerBackground.color(

@@ -32,6 +32,17 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(PreferencesStore(defaults: defaults).showsViewerToolbar)
     }
 
+    func testMotionPlaybackDefaultsOnAndPersistsBothChoices() {
+        let defaults = makeDefaults()
+        let first = PreferencesStore(defaults: defaults)
+        XCTAssertTrue(first.motionPlaybackEnabled)
+        first.motionPlaybackEnabled = false
+        let second = PreferencesStore(defaults: defaults)
+        XCTAssertFalse(second.motionPlaybackEnabled)
+        second.motionPlaybackEnabled = true
+        XCTAssertTrue(PreferencesStore(defaults: defaults).motionPlaybackEnabled)
+    }
+
     private func makeDefaults() -> UserDefaults {
         let suiteName = "LightViewPreferencesTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

@@ -20,3 +20,5 @@
 "error.playAnimation" = "Couldn’t Play Animation";
 "preferences.title" = "LightView Settings";
 "info.title" = "Image Information";
+"motion.playback" = "Live Photo playback";
+"motion.help" = "Play once when opening a motion photo. Hold to replay. This setting applies to all windows.";
