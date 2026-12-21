@@ -11,7 +11,7 @@
 LightView is a native Mac image viewer built with Swift and AppKit. Open a picture from Finder, flip through its folder with the arrow keys, and check EXIF without leaving the image. Your pictures stay on your Mac.
 
 - View WebP, HEIC, SVG, and more, with playback for animated GIF, APNG, and WebP.
-- Hold a photo marked **◉ LIVE** to play its video. Release to return to the still.
+- Use the **◉ LIVE** switch on motion photos to enable or disable playback.
 - Zoom, rotate, and browse folders with a compact toolbar and keyboard shortcuts.
 - No ads, accounts, tracking, or uploads. The project is [MIT-licensed](LICENSE).
 
@@ -47,7 +47,9 @@ See [compatibility-matrix.md](docs/compatibility-matrix.md) for the distinction 
 
 ## Motion photos
 
-Hold the mouse button for 0.3 seconds on a photo marked **◉ LIVE** to play once. Releasing the button, dragging, switching photos, or leaving the window stops playback.
+The **◉ LIVE** switch appears in the upper left when LightView finds a playable clip. Playback is on by default. Each motion photo plays once when opened in the active window. Hold the mouse button for 0.3 seconds to replay, then release to return to the still.
+
+Turn the switch off to stop playback and view subsequent photos as stills. Turning it back on plays the current clip once. LightView remembers this choice across windows and restarts. GIF, APNG and animated WebP playback are unaffected.
 
 - **Apple Live Photos** require an accessible, same-name MOV beside the original HEIC/HEIF or JPEG. Both files must retain matching Apple content identifiers.
 - **Huawei motion photos** can contain an appended MP4 in a JPEG or a second video container in a HEIC/HEIF with a `LIVE_` trailer. LightView checks the final 64 MiB and removes the temporary clip when you switch photos or close the window.

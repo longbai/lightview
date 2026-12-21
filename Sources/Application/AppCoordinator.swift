@@ -45,6 +45,11 @@ final class AppCoordinator: NSObject {
                 self?.authorizeFolderAccess(to: folderURL)
             },
             onShowInformation: { [weak self] model in self?.showInformation(model) },
+            onMotionPlaybackChange: { [weak self] enabled in
+                guard let self else { return }
+                self.preferences.motionPlaybackEnabled = enabled
+                self.windowControllers.forEach { $0.applyMotionPreference() }
+            },
             onClose: { [weak self] controller in self?.viewerWindowDidClose(controller) }
         )
         windowControllers.append(controller)

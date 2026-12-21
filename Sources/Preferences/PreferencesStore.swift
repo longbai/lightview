@@ -43,6 +43,7 @@ public final class PreferencesStore {
         case catalogSort = "catalog.sort"
         case autoResizesWindow = "viewer.autoResizesWindow"
         case slideshowInterval = "playback.slideshowInterval"
+        case motionPlaybackEnabled = "playback.motionEnabled"
         case animationEnergySaving = "playback.animationEnergySaving"
     }
 
@@ -71,6 +72,11 @@ public final class PreferencesStore {
             return value
         }
         set { defaults.set(newValue.rawValue, forKey: Key.preloadLevel.rawValue) }
+    }
+
+    public var motionPlaybackEnabled: Bool {
+        get { defaults.object(forKey: Key.motionPlaybackEnabled.rawValue) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Key.motionPlaybackEnabled.rawValue) }
     }
 
     public var navigationWraps: Bool {

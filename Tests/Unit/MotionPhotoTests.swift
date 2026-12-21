@@ -102,6 +102,61 @@ final class MotionPhotoTests: XCTestCase {
     }
 
     @MainActor
+    func testSwitchStopsAndControlsSubsequentMotionPhotos() async throws {
+        let playback = MotionPlayback()
+        playback.isWindowActive = true
+        var starts = 0
+        playback.onPlaybackStart = { _ in starts += 1 }
+        func selectNext() async throws {
+            playback.select(try embeddedPhoto())
+            for _ in 0..<100 where !playback.isAvailable {
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            XCTAssertTrue(playback.isAvailable)
+        }
+
+        try await selectNext()
+        XCTAssertEqual(starts, 1)
+        let layer = try XCTUnwrap(playback.videoLayer)
+        playback.isEnabled = false
+        XCTAssertNil(layer.player)
+        XCTAssertNil(playback.videoLayer)
+
+        try await selectNext()
+        playback.beginPress()
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(starts, 1)
+        XCTAssertNil(playback.videoLayer)
+
+        playback.isEnabled = true
+        XCTAssertEqual(starts, 2)
+        try await selectNext()
+        XCTAssertEqual(starts, 3)
+        playback.isWindowActive = false
+        XCTAssertNil(playback.videoLayer)
+        playback.isWindowActive = true
+        XCTAssertEqual(starts, 3)
+        playback.select(nil)
+    }
+
+    @MainActor
+    func testSwitchCancelsPendingPressAndPreventsBackgroundPlayback() async throws {
+        let playback = MotionPlayback()
+        playback.select(try embeddedPhoto())
+        for _ in 0..<100 where !playback.isAvailable {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertTrue(playback.isAvailable)
+        XCTAssertNil(playback.videoLayer)
+        playback.isWindowActive = true
+        XCTAssertNotNil(playback.videoLayer)
+        playback.beginPress()
+        playback.isEnabled = false
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertNil(playback.videoLayer)
+    }
+
+    @MainActor
     func testPlaybackEndsAndRestoresStill() async throws {
         let playback = MotionPlayback()
         playback.select(try embeddedPhoto())

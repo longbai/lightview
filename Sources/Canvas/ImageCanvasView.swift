@@ -31,7 +31,9 @@ final class ImageCanvasView: NSView {
     }
 
     let motion = MotionPlayback()
-    private let liveBadge = CATextLayer()
+    var onMotionPlaybackChange: ((Bool) -> Void)?
+    private let liveSwitch = NSSwitch()
+    private let liveBadge = NSStackView()
     private var dragOrigin: CGPoint?
     private var translationAtDragStart = CGPoint.zero
     private var animationImage: CGImage?
@@ -42,17 +44,29 @@ final class ImageCanvasView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        liveBadge.string = "◉ LIVE"
-        liveBadge.fontSize = 12
-        liveBadge.alignmentMode = .center
-        liveBadge.cornerRadius = 5
-        liveBadge.backgroundColor = NSColor.black.withAlphaComponent(0.65).cgColor
+        let liveLabel = NSTextField(labelWithString: "◉ LIVE")
+        liveLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        liveLabel.textColor = .white
+        liveSwitch.controlSize = .small
+        liveSwitch.target = self
+        liveSwitch.action = #selector(toggleMotion(_:))
+        liveSwitch.setAccessibilityIdentifier("viewer.motionPlayback")
+        liveSwitch.setAccessibilityLabel(L10n.text("motion.playback"))
+        liveSwitch.toolTip = L10n.text("motion.help")
+        liveBadge.orientation = .horizontal
+        liveBadge.alignment = .centerY
+        liveBadge.spacing = 8
+        liveBadge.edgeInsets = NSEdgeInsets(top: 5, left: 9, bottom: 5, right: 8)
+        liveBadge.addArrangedSubview(liveLabel)
+        liveBadge.addArrangedSubview(liveSwitch)
+        liveBadge.wantsLayer = true
+        liveBadge.layer?.cornerRadius = 7
+        liveBadge.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
         liveBadge.isHidden = true
-        liveBadge.zPosition = 1
-        layer?.addSublayer(liveBadge)
+        liveBadge.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(liveBadge)
         motion.onAvailabilityChange = { [weak self] available in
             self?.liveBadge.isHidden = !available
-            self?.layoutMotion()
         }
         motion.onPlaybackStart = { [weak self] video in
             guard let self else { return }
@@ -65,6 +79,8 @@ final class ImageCanvasView: NSView {
         exifOverlay.translatesAutoresizingMaskIntoConstraints = false
         addSubview(exifOverlay)
         NSLayoutConstraint.activate([
+            liveBadge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            liveBadge.topAnchor.constraint(equalTo: topAnchor, constant: 16),
             exifOverlay.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
             exifOverlay.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -18),
             exifOverlay.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -18),
@@ -75,12 +91,19 @@ final class ImageCanvasView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
+    func setMotionEnabled(_ enabled: Bool) {
+        liveSwitch.state = enabled ? .on : .off
+        motion.isEnabled = enabled
+    }
+
+    @objc private func toggleMotion(_ sender: NSSwitch) {
+        onMotionPlaybackChange?(sender.state == .on)
+    }
+
     private func layoutMotion() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        liveBadge.contentsScale = window?.backingScaleFactor ?? 1
-        liveBadge.frame = CGRect(x: 16, y: bounds.height - 36, width: 62, height: 20)
         guard let video = motion.videoLayer, let size = displayedPixelSize,
               let scale = presentationScale(for: size) else { return }
         video.position = CGPoint(x: bounds.midX + viewportState.translation.x,
@@ -195,7 +218,7 @@ final class ImageCanvasView: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard let displayedPixelSize, let dragOrigin else { return }
         let point = convert(event.locationInWindow, from: nil)
-        if motion.isAvailable {
+        if motion.isEnabled && motion.isAvailable {
             guard hypot(point.x - dragOrigin.x, point.y - dragOrigin.y) >= 3 else { return }
             motion.stop()
         }

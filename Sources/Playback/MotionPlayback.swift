@@ -6,6 +6,29 @@ public final class MotionPlayback: NSObject {
     public var onPlaybackStart: ((AVPlayerLayer) -> Void)?
     public private(set) var videoLayer: AVPlayerLayer?
 
+    public var isEnabled = true {
+        didSet {
+            guard oldValue != isEnabled else { return }
+            if isEnabled {
+                pendingPreview = isWindowActive && isAvailable
+                playIfNeeded()
+            } else {
+                stop()
+            }
+        }
+    }
+
+    public var isWindowActive = false {
+        didSet {
+            if isWindowActive {
+                playIfNeeded()
+            } else {
+                stop()
+            }
+        }
+    }
+
+    private var pendingPreview = false
     private var photo: URL?
     private var clip: MotionPhoto?
     public var isAvailable: Bool { clip != nil }
@@ -24,6 +47,7 @@ public final class MotionPlayback: NSObject {
         stop()
         probe?.cancel()
         photo = url
+        pendingPreview = false
         clip = nil
         onAvailabilityChange?(false)
         guard let url else { return }
@@ -32,28 +56,41 @@ public final class MotionPlayback: NSObject {
             guard !Task.isCancelled, let self else { return }
             self.clip = result
             self.onAvailabilityChange?(result != nil)
+            self.pendingPreview = result != nil
+            self.playIfNeeded()
         }
     }
 
+    private func playIfNeeded() {
+        guard pendingPreview, isWindowActive, isEnabled else { return }
+        play()
+    }
+
     public func beginPress() {
+        guard isEnabled, isAvailable else { return }
         stop()
-        guard let clip else { return }
         press = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 300_000_000)
-            guard !Task.isCancelled, let self else { return }
-            let player = AVPlayer(url: clip.url)
-            let layer = AVPlayerLayer(player: player)
-            layer.videoGravity = .resizeAspectFill
-            layer.masksToBounds = true
-            for name in [AVPlayerItem.didPlayToEndTimeNotification, AVPlayerItem.failedToPlayToEndTimeNotification] {
-                NotificationCenter.default.addObserver(
-                    self, selector: #selector(self.finished(_:)), name: name, object: player.currentItem
-                )
-            }
-            self.videoLayer = layer
-            self.onPlaybackStart?(layer)
-            player.play()
+            guard !Task.isCancelled else { return }
+            self?.play()
         }
+    }
+
+    private func play() {
+        guard isEnabled, let clip else { return }
+        pendingPreview = false
+        let player = AVPlayer(url: clip.url)
+        let layer = AVPlayerLayer(player: player)
+        layer.videoGravity = .resizeAspectFill
+        layer.masksToBounds = true
+        for name in [AVPlayerItem.didPlayToEndTimeNotification, AVPlayerItem.failedToPlayToEndTimeNotification] {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(self.finished(_:)), name: name, object: player.currentItem
+            )
+        }
+        self.videoLayer = layer
+        self.onPlaybackStart?(layer)
+        player.play()
     }
 
     @objc private nonisolated func finished(_ note: Notification) {
