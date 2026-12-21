@@ -11,6 +11,7 @@
 LightView is a native Mac image viewer built with Swift and AppKit. Open a picture from Finder, flip through its folder with the arrow keys, and check EXIF without leaving the image. Your pictures stay on your Mac.
 
 - View WebP, HEIC, SVG, and more, with playback for animated GIF, APNG, and WebP.
+- Hold a photo marked **◉ LIVE** to play its video. Release to return to the still.
 - Zoom, rotate, and browse folders with a compact toolbar and keyboard shortcuts.
 - No ads, accounts, tracking, or uploads. The project is [MIT-licensed](LICENSE).
 
@@ -43,6 +44,15 @@ Release artifacts are Universal 2 but deliberately use different slice minimums:
 ImageIO handles formats supported by the running macOS, including JPEG, PNG, GIF, TIFF, BMP, ICO, JPEG 2000, HEIF/HEIC, and supported RAW types. SVG uses the bundled lightweight parser and never executes scripts or external resources. WebP first tries ImageIO, then falls back to bundled decoder-only libwebp; static and animated WebP therefore work across the supported OS range. AVIF is native-only and requires a macOS version whose ImageIO accepts the file (the application policy requires macOS 13 or later); no AV1 decoder is bundled.
 
 See [compatibility-matrix.md](docs/compatibility-matrix.md) for the distinction between binary evidence and real-system evidence.
+
+## Motion photos
+
+Hold the mouse button for 0.3 seconds on a photo marked **◉ LIVE** to play once. Releasing the button, dragging, switching photos, or leaving the window stops playback.
+
+- **Apple Live Photos** require an accessible, same-name MOV beside the original HEIC/HEIF or JPEG. Both files must retain matching Apple content identifiers.
+- **Huawei motion photos** can contain an appended MP4 in a JPEG or a second video container in a HEIC/HEIF with a `LIVE_` trailer. LightView checks the final 64 MiB and removes the temporary clip when you switch photos or close the window.
+
+Missing, mismatched, or unsupported clips leave the still usable.
 
 ## Fixed shortcuts
 

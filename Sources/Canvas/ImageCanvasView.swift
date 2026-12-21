@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import LightViewCore
 
@@ -17,6 +18,7 @@ final class ImageCanvasView: NSView {
     }
     var viewportState = ViewportState() {
         didSet {
+            layoutMotion()
             needsDisplay = true
             onPresentationChange?()
         }
@@ -28,6 +30,8 @@ final class ImageCanvasView: NSView {
         didSet { needsDisplay = true }
     }
 
+    let motion = MotionPlayback()
+    private let liveBadge = CATextLayer()
     private var dragOrigin: CGPoint?
     private var translationAtDragStart = CGPoint.zero
     private var animationImage: CGImage?
@@ -38,6 +42,23 @@ final class ImageCanvasView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        liveBadge.string = "◉ LIVE"
+        liveBadge.fontSize = 12
+        liveBadge.alignmentMode = .center
+        liveBadge.cornerRadius = 5
+        liveBadge.backgroundColor = NSColor.black.withAlphaComponent(0.65).cgColor
+        liveBadge.isHidden = true
+        liveBadge.zPosition = 1
+        layer?.addSublayer(liveBadge)
+        motion.onAvailabilityChange = { [weak self] available in
+            self?.liveBadge.isHidden = !available
+            self?.layoutMotion()
+        }
+        motion.onPlaybackStart = { [weak self] video in
+            guard let self else { return }
+            self.layer?.insertSublayer(video, at: 0)
+            self.layoutMotion()
+        }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityIdentifier("viewer.canvas")
@@ -54,13 +75,31 @@ final class ImageCanvasView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
+    private func layoutMotion() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        liveBadge.contentsScale = window?.backingScaleFactor ?? 1
+        liveBadge.frame = CGRect(x: 16, y: bounds.height - 36, width: 62, height: 20)
+        guard let video = motion.videoLayer, let size = displayedPixelSize,
+              let scale = presentationScale(for: size) else { return }
+        video.position = CGPoint(x: bounds.midX + viewportState.translation.x,
+                                 y: bounds.midY + viewportState.translation.y)
+        video.bounds = CGRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale)
+        video.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(viewportState.rotationDegrees) * .pi / 180)
+            .scaledBy(x: viewportState.isFlippedHorizontally ? -1 : 1,
+                      y: viewportState.isFlippedVertically ? -1 : 1))
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        layoutMotion()
         onPresentationChange?()
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        layoutMotion()
         layer?.contentsScale = window?.backingScaleFactor ?? 1
         needsDisplay = true
     }
@@ -150,11 +189,16 @@ final class ImageCanvasView: NSView {
         window?.makeFirstResponder(self)
         dragOrigin = convert(event.locationInWindow, from: nil)
         translationAtDragStart = viewportState.translation
+        motion.beginPress()
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let displayedPixelSize, let dragOrigin else { return }
         let point = convert(event.locationInWindow, from: nil)
+        if motion.isAvailable {
+            guard hypot(point.x - dragOrigin.x, point.y - dragOrigin.y) >= 3 else { return }
+            motion.stop()
+        }
         let proposed = CGPoint(
             x: translationAtDragStart.x + point.x - dragOrigin.x,
             y: translationAtDragStart.y + point.y - dragOrigin.y
@@ -169,6 +213,7 @@ final class ImageCanvasView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        motion.stop()
         dragOrigin = nil
     }
 
@@ -200,6 +245,7 @@ final class ImageCanvasView: NSView {
     }
 
     func clearImage() {
+        motion.select(nil)
         asset = nil
         animationImage = nil
         animationPixelSize = nil

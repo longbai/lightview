@@ -268,7 +268,12 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
         }
     }
 
+    func windowDidResignKey(_ notification: Notification) {
+        canvas.motion.stop()
+    }
+
     func windowWillClose(_ notification: Notification) {
+        canvas.motion.select(nil)
         slideshowController.stop()
         stopAnimation()
         onClose(self)
@@ -354,16 +359,18 @@ final class ViewerWindowController: NSWindowController, NSUserInterfaceValidatio
         case .empty:
             showWelcome()
         case .loading(let url, _):
+            canvas.motion.select(nil)
             stopAnimation()
             canvas.setEXIFOverlay(rows: nil)
             window?.title = "Loading \(url.lastPathComponent)…"
             viewerToolbar.refreshAvailability(using: self)
-        case .presenting(_, let asset, _):
+        case .presenting(let url, let asset, _):
             stopAnimation()
             resizeWindowIfNeeded(for: asset)
             switch asset {
             case .raster(let raster):
                 canvas.asset = raster
+                canvas.motion.select(url)
             case .animation(let animation):
                 present(animation: animation)
             case .vector:
